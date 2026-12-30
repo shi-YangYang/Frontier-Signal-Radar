@@ -39,7 +39,7 @@ FSR_DEMO_DATA=1 .venv/bin/uvicorn app.main:app --app-dir apps/api --port 8000 --
 - `FSR_DEMO_DATA`、`FSR_AUTO_CREATE`、`FSR_ALLOW_DEFAULT_ADMIN`、`FSR_ADMIN_EMAIL`、`FSR_ADMIN_PASSWORD`。`FSR_ADMIN_PASSWORD` 必须显式提供；仅 `FSR_ALLOW_DEFAULT_ADMIN=1` 不会创建管理员。
 - `FSR_OIDC_ENABLED/FSR_OIDC_ISSUER/FSR_OIDC_CLIENT_ID`：未配置时 `/auth/oidc/start` 返回 503；配置后当前基线返回 501 接入说明。
 - `FSR_DIRECTORY_ENABLED`：未配置时 `/directory/sync` 返回 503，配置后返回 501 接口占位。
-- `FSR_MODEL_PROVIDER/FSR_MODEL_BASE_URL/FSR_MODEL_NAME/FSR_MODEL_ENABLED`：模型未配置时问答明确使用 `offline-rules` 并标注 `degraded`，不发起外部请求。
+- `FSR_MODEL_PROVIDER/FSR_MODEL_BASE_URL/FSR_MODEL_NAME/FSR_MODEL_ENABLED/FSR_MODEL_API_KEY_REF`：真实 OpenAI 兼容网关（支持 `opencode-go` 与 `openai-compatible`）；凭据用 `env:NAME`/`dsh:NAME`（本地）/`file:/path` 引用，禁止明文；未启用、失败或引文/数字校验失败时明确降级 `offline-rules` 并标 `degraded`。`scripts/check_model.py --live` 可验证连通性，详见 `docs/model-integration.md`。消息源目录与实测见 `docs/source-research.md`。
 - `FSR_EXTERNAL_DELIVERY_ENABLED`、`FSR_ALLOWED_OUTBOUND_HOSTS`、`FSR_STORAGE_DIR`。
 
 审计日志不会写入密码、会话令牌、CSV 内容、报告正文或完整 Webhook；`GET /audit` 读取时再次脱敏。
@@ -55,7 +55,7 @@ rm -f /tmp/fsr-migration.sqlite3
 FSR_DATABASE_URL=sqlite:////tmp/fsr-migration.sqlite3 .venv/bin/alembic -c apps/api/alembic.ini upgrade head
 ```
 
-集成测试（`tests/api/`）使用每个用例独立的临时 SQLite 与 `TestClient`，不访问外网；覆盖登录/CSRF、跨团队与管理员的受限内容隔离、停用用户、来源试取/补采、证据许可、趋势口径、问答引用与拒答、规则预演/去重/静默摘要、任务乐观锁、报告审阅/发布/更正/导出、审计脱敏、运营指标、备份演练与空库迁移等关键路径。当前共 71 个用例。
+集成测试（`tests/api/`）使用每个用例独立的临时 SQLite 与 `TestClient`，不访问外网；覆盖登录/CSRF、跨团队与管理员的受限内容隔离、停用用户、来源试取/补采、证据许可、趋势口径、问答引用与拒答、规则预演/去重/静默摘要、任务乐观锁、报告审阅/发布/更正/导出、审计脱敏、运营指标、备份演练与空库迁移等关键路径。当前共 78 个用例。
 
 ## 响应与约定
 

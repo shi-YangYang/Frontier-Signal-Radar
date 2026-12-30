@@ -79,7 +79,7 @@ SQLite 读回时间为 naive，worker 统一以 `_aware()` 按 UTC 处理；所�
 | --- | --- |
 | Redis/Celery | DB 中 pending/scheduled/delivery 账本保留；beat 恢复后重驱动；API 同步能力（登录、阅读、搜索、预演、人工报告）不依赖 Redis |
 | 外网/出站白名单为空 | 来源抓取失败并累计 `consecutive_failures`，达到阈值置 `error`；不伪造内容；`manual` 来源不受影响 |
-| 外部模型 | 使用离线规则抽取，`AnalysisRun.validation.externalModelUsed=false`；达到预算上限时记录 skipped |
+| 外部模型 | 已实现真实 OpenAI 兼容模型网关（`model_gateway.py`，支持 `opencode-go`/`openai-compatible`，凭据引用 `env:`/`dsh:`/`file:`）；未启用、失败或校验失败时降级为离线规则并标注 `degraded=true`，达到预算上限时暂停非必要分析；详见 `docs/model-integration.md` |
 | 外部渠道 | 未批准/未配置不发送，Delivery `failed` + 回执；站内投递不受影响 |
 | SQLite/Postgres | SQLite 用于隔离测试与轻量本地；生产以 Compose PostgreSQL 为准 |
 

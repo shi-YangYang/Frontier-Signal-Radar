@@ -44,7 +44,7 @@ from ..serializers import (
     profile_revision_dict,
     user_dict,
 )
-from ..services import ai
+from ..services import ai, model_gateway
 
 router = APIRouter()
 
@@ -308,12 +308,15 @@ def _answer_payload(db: DBSession, answer: Answer, user) -> dict:
         event = readable_event_by_id(db, user, basis.get("eventId"))
         if event is None:
             raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-    settings = get_settings()
-    degraded = True
-    if not settings.model_enabled:
-        degraded_reason = "模型未配置，使用离线规则检索与摘要，未发起外部请求。"
+    degraded = answer.model == "offline-rules"
+    if not degraded:
+        degraded_reason = None
     else:
-        degraded_reason = "外部模型执行器未在本版本启用，使用离线规则检索与摘要，未发起外部请求。"
+        cfg = model_gateway.resolve_model_config(db)
+        if cfg.get("enabled"):
+            degraded_reason = "模型调用失败或输出未通过校验，已降级为离线检索摘要，请以引用证据为准。"
+        else:
+            degraded_reason = "模型未配置或未启用，使用离线规则检索与摘要，未发起外部请求。"
     return {
         "id": answer.id,
         "threadId": answer.thread_id,
@@ -385,10 +388,12 @@ def ask_answer(
             db.flush()
             payload_out = _answer_payload(db, answer, user)
             payload_out["budgetStatus"] = budget
-            payload_out["modelRequested"] = data.get("model") or "offline-rules"
+            payload_out["modelRequested"] = data.get("model") or (
+                answer.model if answer.model != "offline-rules" else model_gateway.resolve_model_config(db).get("model") or "offline-rules"
+            )
             audit_event(
                 db, request, user, "answer.create", "answer", answer.id,
-                scope_id=answer.scope_id, diff={"status": answer.status, "citationCount": len(answer.citations or []), "model": answer.model, "degraded": True},
+                scope_id=answer.scope_id, diff={"status": answer.status, "citationCount": len(answer.citations or []), "model": answer.model, "degraded": answer.model == "offline-rules"},
             )
             db.commit()
         except PermissionError:

@@ -89,7 +89,7 @@ from ..serializers import (
     review_dict,
     safe_channel_dict,
 )
-from ..services import ai, runtime_policy, scoring
+from ..services import ai, model_gateway, runtime_policy, scoring
 
 router = APIRouter()
 REVIEW_KINDS = {"merge", "split", "correction", "retraction", "entity", "profile", "report", "other"}
@@ -1185,29 +1185,24 @@ def _public_model(item: dict, default_id: Optional[str] = None) -> dict:
 def _model_status(db: DBSession) -> dict:
     settings = get_settings()
     items, default_id = _configured_models(db)
-    enabled_items = [i for i in items if i.get("enabled", True)]
-    configured = bool(settings.model_enabled) or bool(enabled_items)
-    default_item = next((i for i in enabled_items if i.get("id") == default_id), enabled_items[0] if enabled_items else None)
-    if settings.model_enabled:
-        current = settings.model_name or "external"
-    elif default_item is not None:
-        current = default_item.get("modelName") or default_item.get("name") or "external"
-    else:
-        current = "offline-rules"
-    runtime_model = "offline-rules"
-    degraded = not configured
+    effective = model_gateway.resolve_model_config(db)
+    runtime_model = effective["model"] if effective.get("enabled") else "offline-rules"
+    configured = bool(settings.model_enabled) or bool([i for i in items if i.get("enabled", True)])
+    degraded = not bool(effective.get("enabled"))
     if not configured:
         reason = "模型未配置，使用离线规则检索与摘要；关键词检索与人工报告仍可用。"
-    elif not settings.model_enabled:
-        reason = "模型凭据引用已保存，但当前部署未启用外部执行器；问答仍明确标注 offline-rules。"
     else:
-        reason = "外部执行器由部署配置启用；服务端校验引用与降级路径保持开启。"
+        reason = effective.get("reason") or "外部模型执行器已启用；问答输出经服务端引文与数字一致性校验。"
     return {
-        "configured": configured, "degraded": degraded, "degradedReason": None if configured else reason,
-        "currentModel": current, "runtimeModel": runtime_model, "modelName": settings.model_name,
-        "provider": settings.model_provider, "baseUrl": settings.model_base_url,
-        "apiKeyRefMasked": _mask_ref(settings.model_api_key_ref),
-        "modelEnabled": bool(settings.model_enabled), "note": reason,
+        "configured": configured, "degraded": degraded, "degradedReason": reason if degraded else None,
+        "currentModel": effective.get("model") or "offline-rules", "runtimeModel": runtime_model,
+        "modelName": effective.get("model") or settings.model_name,
+        "provider": effective.get("provider") or settings.model_provider,
+        "baseUrl": effective.get("base_url") or settings.model_base_url,
+        "apiKeyRefMasked": _mask_ref(effective.get("api_key_ref")),
+        "modelEnabled": bool(effective.get("enabled")),
+        "effective": {"provider": effective.get("provider"), "model": effective.get("model"), "source": effective.get("source"), "keyAvailable": bool(effective.get("enabled"))},
+        "note": reason,
     }
 
 
