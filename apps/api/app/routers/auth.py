@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Body, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
@@ -36,6 +37,9 @@ from ..models import (
     User,
 )
 from ..policy import can_action, is_active, scope_ancestors, user_memberships, visible_scope_ids
+from ..services import oidc as oidc_service
+from ..services.oidc import OIDCError
+from ..services.runtime_policy import session_cookie_secure
 from ..security import (
     ApiError,
     SESSION_COOKIE,
@@ -52,6 +56,7 @@ from ..security import (
 )
 
 router = APIRouter()
+logger = logging.getLogger("fsr.auth")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 LOCAL_ROLES = {"employee", "analyst", "reviewer", "team_lead"}
 GLOBAL_ROLES = {"admin", "auditor", "employee", "analyst", "reviewer", "team_lead"}
@@ -119,15 +124,32 @@ def logout(request: Request, user: User = Depends(get_current_user), db: DBSessi
 @router.get("/auth/providers")
 def auth_providers(request: Request, db: DBSession = Depends(get_db)):
     settings = get_settings()
-    oidc_configured = bool(settings.oidc_enabled and settings.oidc_issuer and settings.oidc_client_id)
+    oidc_configured = oidc_service.is_configured(settings)
+    prefix = (settings.api_prefix or "/api/v1").rstrip("/")
+    if not prefix.startswith("/"):
+        prefix = "/" + prefix
+    oidc_login_url = f"{prefix}/auth/oidc/start"
     admin_exists = db.scalar(select(User).where(User.email == (settings.admin_email or "admin@frontier.local").lower())) is not None
     providers = [
         {"id": "local", "label": "本地账号", "enabled": settings.auth_local_enabled, "type": "local"},
-        {"id": "oidc", "label": "OIDC 单点登录", "enabled": oidc_configured, "type": "oidc", "status": "configured" if oidc_configured else "not_configured"},
+        {
+            "id": "oidc",
+            "label": "OIDC 单点登录",
+            "enabled": oidc_configured,
+            "type": "oidc",
+            "status": "configured" if oidc_configured else "not_configured",
+            "loginUrl": oidc_login_url,
+            "startUrl": oidc_login_url,
+        },
     ]
     return wrap({
             "local": bool(settings.auth_local_enabled),
             "oidc": oidc_configured,
+            "oidcProvider": {
+                "enabled": oidc_configured,
+                "loginUrl": oidc_login_url,
+                "startUrl": oidc_login_url,
+            },
             "providers": providers,
             "initialized": admin_exists,
             "oidcMessage": None if oidc_configured else "OIDC 未配置，当前仅支持本地账号登录。",
@@ -135,12 +157,146 @@ def auth_providers(request: Request, db: DBSession = Depends(get_db)):
 
 
 @router.get("/auth/oidc/start")
-def oidc_start():
+def oidc_start(
+    request: Request,
+    return_to: Optional[str] = None,
+    next: Optional[str] = None,
+    db: DBSession = Depends(get_db),
+):
     settings = get_settings()
-    configured = bool(settings.oidc_enabled and settings.oidc_issuer and settings.oidc_client_id)
-    if not configured:
-        raise ApiError(503, "OIDC_DISABLED", "OIDC 未配置，当前仅支持本地账号登录。")
-    raise ApiError(501, "OIDC_NOT_IMPLEMENTED", "OIDC 接口已配置，但尚未接入真实身份提供方；请使用本地账号登录。")
+    if not oidc_service.is_configured(settings):
+        raise _oidc_not_configured_error(settings)
+    redirect_uri = oidc_service.resolve_redirect_uri(str(request.base_url), settings)
+    target = return_to if return_to is not None else next
+    try:
+        authorize_url, state_cookie = oidc_service.start_login(redirect_uri, target, settings)
+    except OIDCError as exc:
+        raise _oidc_api_error(exc)
+    response = RedirectResponse(authorize_url, status_code=302)
+    response.set_cookie(
+        oidc_service.STATE_COOKIE,
+        state_cookie,
+        httponly=True,
+        samesite="lax",
+        secure=session_cookie_secure(db),
+        max_age=oidc_service.STATE_TTL_SECONDS,
+        path="/",
+    )
+    return response
+
+
+def _oidc_not_configured_error(settings) -> ApiError:
+    if settings.oidc_enabled:
+        return ApiError(503, "OIDC_NOT_CONFIGURED", "OIDC 配置不完整，当前仅支持本地账号登录。")
+    return ApiError(503, "OIDC_DISABLED", "OIDC 未配置，当前仅支持本地账号登录。")
+
+
+def _oidc_api_error(exc: OIDCError) -> ApiError:
+    return ApiError(exc.status_code, exc.code, exc.message, retryable=exc.retryable)
+
+
+def _clear_oidc_state_cookie(response, db: DBSession) -> None:
+    response.delete_cookie(
+        oidc_service.STATE_COOKIE,
+        path=oidc_service.STATE_COOKIE_PATH,
+        secure=session_cookie_secure(db),
+    )
+
+
+def _oidc_failure_response(db: DBSession, request: Request, reason: str):
+    try:
+        db.rollback()
+    except Exception:
+        pass
+    try:
+        audit_event(
+            db,
+            request,
+            None,
+            "auth.login",
+            "user",
+            "oidc",
+            result="failed",
+            diff={"provider": "oidc", "reason": reason},
+        )
+        db.commit()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        logger.warning("OIDC failed-login audit could not be recorded")
+    response = RedirectResponse(url="/login?error=oidc_failed", status_code=302)
+    _clear_oidc_state_cookie(response, db)
+    return response
+
+
+@router.get("/auth/oidc/callback")
+def oidc_callback(
+    request: Request,
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    db: DBSession = Depends(get_db),
+):
+    settings = get_settings()
+    if not oidc_service.is_configured(settings):
+        raise _oidc_not_configured_error(settings)
+    try:
+        state_data = oidc_service.validate_state(
+            request.cookies.get(oidc_service.STATE_COOKIE), state, settings, consume=True
+        )
+        if error:
+            return _oidc_failure_response(db, request, "provider_error")
+        if not code:
+            return _oidc_failure_response(db, request, "missing_code")
+        id_token = oidc_service.exchange_code(
+            code, state_data["code_verifier"], state_data["redirect_uri"], settings
+        )
+        claims = oidc_service.validate_id_token(id_token, state_data["nonce"], settings)
+        user, mapping = oidc_service.resolve_or_provision_user(db, claims, settings)
+        if mapping in ("created", "bound"):
+            audit_event(
+                db,
+                request,
+                user,
+                f"auth.oidc.{mapping}",
+                "user",
+                user.id,
+                result="ok",
+                diff={"provider": "oidc", "userId": user.id, "roles": list(user.roles or [])},
+            )
+        session, raw_token = create_session(db, user)
+        audit_event(
+            db,
+            request,
+            user,
+            "auth.login",
+            "user",
+            user.id,
+            result="ok",
+            diff={"provider": "oidc", "userId": user.id, "sessionId": session.id},
+        )
+        db.commit()
+        response = RedirectResponse(
+            url=oidc_service.landing_path(user, state_data.get("return_to")),
+            status_code=302,
+        )
+        set_session_cookies(
+            response,
+            raw_token,
+            session.csrf_token,
+            settings.session_ttl_hours * 3600,
+            db=db,
+        )
+        _clear_oidc_state_cookie(response, db)
+        return response
+    except OIDCError as exc:
+        return _oidc_failure_response(db, request, exc.code)
+    except Exception as exc:
+        # Never expose stack traces, tokens, upstream payloads or credentials in a redirect.
+        logger.warning("OIDC callback failed: unexpected error type=%s", type(exc).__name__)
+        return _oidc_failure_response(db, request, "unexpected_error")
 
 
 @router.get("/scopes")
