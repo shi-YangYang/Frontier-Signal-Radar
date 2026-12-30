@@ -1,0 +1,902 @@
+from __future__ import annotations
+
+import copy
+import csv
+import io
+import os
+import re
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Body, Depends, Request
+from fastapi.responses import JSONResponse, Response
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session as DBSession
+
+from ..common import (
+    audit_event,
+    body_dict,
+    decode_cursor,
+    encode_cursor,
+    found_or_404,
+    idempotent,
+    iso,
+    limit_param,
+    optional_text,
+    parse_bool,
+    parse_dt,
+    parse_int,
+    pick,
+    require_text,
+    validation_error,
+    wrap,
+)
+from ..config import get_settings
+from ..db import get_db, utcnow
+from ..domain import (
+    audience_can_read_object,
+    check_refs_audience,
+    has_review_role,
+    has_scope_lead_role,
+    normalize_refs,
+    notify_user,
+    reopen_tasks_for_refs,
+    resolve_refs,
+    reviewers_for_scope,
+)
+from ..models import (
+    Event,
+    EventEvidence,
+    Evidence,
+    Report,
+    ReportEdition,
+    ReportExport,
+    ReportSchedule,
+    ReportTemplate,
+    Scope,
+    Task,
+    User,
+)
+from ..policy import can_action, can_read, readable_condition, scope_ancestors, visible_scope_ids
+from ..security import ApiError, get_current_user, safe_filename
+from ..serializers import edition_dict, export_dict, report_dict, template_dict
+
+router = APIRouter()
+FORMATS = {"markdown", "csv"}
+CADENCES = {"daily", "weekly", "monthly"}
+PUBLISHED_STATES = {"published", "corrected", "withdrawn", "superseded"}
+DEFAULT_SECTIONS = [
+    {"key": "summary", "title": "摘要", "body": ""},
+    {"key": "changes", "title": "关键变化", "body": ""},
+    {"key": "impacts", "title": "影响与假设", "body": ""},
+    {"key": "actions", "title": "待办", "body": ""},
+    {"key": "sources", "title": "来源与缺口", "body": ""},
+]
+
+
+def _audience(db: DBSession, report: Report, edition: ReportEdition) -> Tuple[str, str]:
+    return edition.audience_scope_id or report.scope_id, edition.audience_classification or report.classification
+
+
+def _can_read_edition(db: DBSession, user, report: Report, edition: ReportEdition) -> bool:
+    scope_id, classification = _audience(db, report, edition)
+    if edition.status in PUBLISHED_STATES:
+        return can_read(db, user, scope_id=scope_id, classification=classification, owner_id=report.owner_id, object_type="report", object_id=report.id)
+    return can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id)
+
+
+def _can_view_report(db: DBSession, user, report: Report) -> bool:
+    edition = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+    if edition is not None:
+        return _can_read_edition(db, user, report, edition)
+    return can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id)
+
+
+def _can_edit_report(db: DBSession, user, report: Report) -> bool:
+    if not can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
+        return False
+    return report.owner_id == user.id or has_scope_lead_role(db, user, report.scope_id)
+
+
+def _get_report_or_404(db: DBSession, report_id: str) -> Report:
+    return found_or_404(db.get(Report, report_id))
+
+
+def _get_edition_for_report(db: DBSession, report: Report, edition_id: Optional[str]) -> ReportEdition:
+    if edition_id:
+        edition = db.get(ReportEdition, edition_id)
+        if edition is None or edition.report_id != report.id:
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        return edition
+    edition = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+    if edition is None:
+        raise ApiError(404, "NOT_FOUND", "报告版本不存在。")
+    return edition
+
+
+def _validate_audience(db: DBSession, user, report: Report, scope_id: Optional[str], classification: Optional[str]) -> Tuple[str, str]:
+    scope_id = scope_id or report.scope_id
+    scope = db.get(Scope, scope_id)
+    if scope is None:
+        raise validation_error("audienceScopeId", "目标受众范围不存在。", "invalid")
+    classification = classification or report.classification
+    if classification not in ("internal", "restricted"):
+        raise validation_error("audienceClassification", "audienceClassification 必须是 internal 或 restricted。", "invalid")
+    if not can_read(db, user, scope_id=scope_id, classification=classification):
+        raise ApiError(403, "FORBIDDEN", "不能在无法读取的范围/密级发布报告。")
+    return scope_id, classification
+
+
+def _normalize_sections(value: Any) -> List[dict]:
+    if not isinstance(value, list):
+        raise validation_error("sections", "sections 必须是数组。", "type_error")
+    out = []
+    for idx, item in enumerate(value[:100]):
+        if not isinstance(item, dict):
+            raise validation_error("sections", "每个章节必须是对象。", "type_error")
+        cleaned = dict(item)
+        cleaned.setdefault("key", item.get("key") or f"section-{idx + 1}")
+        cleaned.setdefault("title", item.get("title") or f"章节 {idx + 1}")
+        if "body" not in item:
+            cleaned["body"] = item.get("content") or item.get("text") or ""
+        cleaned.setdefault("body", "")
+        if not isinstance(cleaned["title"], str) or not isinstance(cleaned["body"], str):
+            raise validation_error("sections", "章节标题与正文必须是字符串。", "type_error")
+        if len(cleaned["body"]) > 100000:
+            raise validation_error("sections", "单个章节正文过长。", "too_long")
+        out.append(cleaned)
+    return out
+
+
+def _apply_edition_fields(db: DBSession, user, report: Report, edition: ReportEdition, data: dict) -> List[str]:
+    changed: List[str] = []
+    if "title" in data:
+        edition.title = require_text(data, "title", "报告标题", 500)
+        report.title = edition.title
+        changed.append("title")
+    if "sections" in data:
+        edition.sections = _normalize_sections(data["sections"])
+        changed.append("sections")
+    if "inputRefs" in data or "input_refs" in data:
+        refs_in = pick(data, "inputRefs", "input_refs") or []
+        edition.input_refs = resolve_refs(db, refs_in, user, require_readable=True)
+        changed.append("inputRefs")
+    if "audienceScopeId" in data or "audience_scope_id" in data or "audienceClassification" in data or "audience_classification" in data:
+        scope_id, classification = _validate_audience(
+            db, user, report,
+            pick(data, "audienceScopeId", "audience_scope_id") or (edition.audience_scope_id or report.scope_id),
+            pick(data, "audienceClassification", "audience_classification") or (edition.audience_classification or report.classification),
+        )
+        edition.audience_scope_id = scope_id
+        edition.audience_classification = classification
+        changed.append("audience")
+    if "kind" in data:
+        report.kind = require_text(data, "kind", "报告类型", 20)
+        changed.append("kind")
+    return changed
+
+
+@router.get("/reports/templates")
+@router.get("/templates")
+def list_templates(request: Request, user=Depends(get_current_user), db: DBSession = Depends(get_db)):
+    visible = visible_scope_ids(db, user)
+    templates = [t for t in db.scalars(select(ReportTemplate).order_by(ReportTemplate.created_at.asc())).all() if t.scope_id in visible]
+    return wrap({"items": [template_dict(t) for t in templates], "total": len(templates)}, request)
+
+
+@router.get("/reports")
+def list_reports(
+    request: Request,
+    scopeId: Optional[str] = None,
+    status: Optional[str] = None,
+    kind: Optional[str] = None,
+    limit: int = 50,
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    limit_value = limit_param(limit, default=50)
+    rows = list(db.scalars(select(Report).order_by(Report.updated_at.desc())).all())
+    visible = []
+    for report in rows:
+        if not _can_view_report(db, user, report):
+            continue
+        if scopeId and report.scope_id != scopeId:
+            continue
+        if status and report.status != status:
+            continue
+        if kind and report.kind != kind:
+            continue
+        visible.append(report)
+    items = []
+    for report in visible[:limit_value]:
+        d = report_dict(db, report, include_editions=False)
+        edition = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+        d["currentEdition"] = edition_dict(db, edition) if edition and _can_read_edition(db, user, report, edition) else None
+        d["canEdit"] = _can_edit_report(db, user, report) and edition is not None and edition.status in ("draft", "rejected")
+        d["canReview"] = has_review_role(db, user, report.scope_id) and edition is not None and (edition.author_id != user.id)
+        items.append(d)
+    return wrap({"items": items, "total": len(visible)}, request)
+
+
+@router.post("/reports")
+def create_report(
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    title = require_text(data, "title", "报告标题", 500)
+    scope_id = pick(data, "scopeId", "scope_id")
+    if not scope_id:
+        from ..policy import user_memberships
+
+        for m in user_memberships(db, user.id):
+            if can_action(db, user, m.scope_id, "report:draft"):
+                scope_id = m.scope_id
+                break
+        if not scope_id and "admin" in (user.roles or []):
+            scope_id = "company"
+    if not scope_id:
+        raise validation_error("scopeId", "请选择报告所属范围。", "required")
+    scope = db.get(Scope, scope_id)
+    if scope is None:
+        raise validation_error("scopeId", "范围不存在。", "invalid")
+    if not (can_action(db, user, scope_id, "report:draft") or "admin" in (user.roles or [])):
+        raise ApiError(403, "FORBIDDEN", "需要报告草稿权限。")
+    classification = data.get("classification") or ("restricted" if scope.kind == "project" else "internal")
+    if classification not in ("internal", "restricted"):
+        raise validation_error("classification", "classification 无效。", "invalid")
+    if not can_read(db, user, scope_id=scope_id, classification=classification):
+        raise ApiError(403, "FORBIDDEN", "无权在该范围创建该密级的报告。")
+    template = None
+    if data.get("templateId") or data.get("template_id"):
+        template = db.get(ReportTemplate, str(pick(data, "templateId", "template_id")))
+        if template is None:
+            raise ApiError(404, "NOT_FOUND", "报告模板不存在。")
+        if template.scope_id not in visible_scope_ids(db, user):
+            raise ApiError(404, "NOT_FOUND", "报告模板不存在。")
+    sections = data.get("sections")
+    if sections is None:
+        base_sections = template.sections if template is not None and template.sections else DEFAULT_SECTIONS
+        sections = []
+        for base in base_sections:
+            item = dict(base)
+            item.setdefault("body", "")
+            sections.append(item)
+    sections = _normalize_sections(sections)
+    input_refs = resolve_refs(db, pick(data, "inputRefs", "input_refs") or [], user, require_readable=True)
+    aud_scope_id, aud_class = _validate_audience(
+        db, user,
+        type("TempReport", (), {"scope_id": scope_id, "classification": classification})(),
+        pick(data, "audienceScopeId", "audience_scope_id") or scope_id,
+        pick(data, "audienceClassification", "audience_classification") or classification,
+    )
+    kind = str(data.get("kind") or (template.kind if template else "weekly"))
+
+    def handler():
+        report = Report(
+            title=title, kind=kind, scope_id=scope_id, classification=classification, owner_id=user.id,
+            template_id=template.id if template else None, status="draft", cutoff=utcnow(),
+        )
+        db.add(report)
+        db.flush()
+        edition = ReportEdition(
+            report_id=report.id, rev=1, title=title, sections=sections, input_refs=input_refs,
+            status="draft", author_id=user.id, approver_id=None, audience_scope_id=aud_scope_id,
+            audience_classification=aud_class, version=1,
+        )
+        db.add(edition)
+        db.flush()
+        report.current_edition_id = edition.id
+        audit_event(
+            db, request, user, "report.create", "report", report.id, scope_id=scope_id,
+            diff={"editionId": edition.id, "rev": 1, "kind": kind, "inputRefCount": len(input_refs), "audienceScopeId": aud_scope_id, "audienceClassification": aud_class},
+        )
+        db.commit()
+        return wrap(report_dict(db, report), request), 201
+
+    return idempotent(db, user, request, "report.create", data, handler)
+
+
+@router.get("/reports/{report_id}")
+def get_report(
+    report_id: str,
+    request: Request,
+    editionId: Optional[str] = None,
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    report = _get_report_or_404(db, report_id)
+    requested_edition = None
+    if editionId:
+        requested_edition = _get_edition_for_report(db, report, editionId)
+        if not _can_read_edition(db, user, report, requested_edition):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    elif not _can_view_report(db, user, report):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    current = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+    can_scope = can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id)
+    data = report_dict(db, report, include_editions=False)
+    all_editions = db.scalars(select(ReportEdition).where(ReportEdition.report_id == report.id).order_by(ReportEdition.rev.desc())).all()
+    visible_editions = [edition_dict(db, e) for e in all_editions if can_scope or _can_read_edition(db, user, report, e)]
+    if current is not None and not (can_scope or _can_read_edition(db, user, report, current)):
+        data["currentEdition"] = None
+    data["editions"] = visible_editions
+    data["canEdit"] = _can_edit_report(db, user, report) and current is not None and current.status in ("draft", "rejected")
+    data["canReview"] = has_review_role(db, user, report.scope_id) and current is not None and current.author_id != user.id
+    data["visibility"] = {
+        "scopeId": (current.audience_scope_id or report.scope_id) if current else report.scope_id,
+        "classification": (current.audience_classification or report.classification) if current else report.classification,
+        "status": current.status if current else report.status,
+    }
+    if requested_edition is not None:
+        data["requestedEdition"] = {
+            "id": requested_edition.id, "rev": requested_edition.rev, "status": requested_edition.status,
+            "mergedIntoEditionId": requested_edition.merged_into_edition_id,
+            "audienceScopeId": requested_edition.audience_scope_id,
+            "audienceClassification": requested_edition.audience_classification,
+        }
+        if requested_edition.merged_into_edition_id:
+            data["redirectedToEditionId"] = requested_edition.merged_into_edition_id
+            data["supersededNotice"] = f"版本 v{requested_edition.rev} 已被更正；当前有效版本为 v{db.get(ReportEdition, requested_edition.merged_into_edition_id).rev if db.get(ReportEdition, requested_edition.merged_into_edition_id) else '?'}。"
+    return wrap(data, request)
+
+
+@router.patch("/reports/{report_id}")
+def patch_report(
+    report_id: str,
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    report = _get_report_or_404(db, report_id)
+    if not _can_edit_report(db, user, report):
+        if not can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        raise ApiError(403, "FORBIDDEN", "只有报告作者/所有者或团队负责人可以修改草稿。")
+    edition = _get_edition_for_report(db, report, pick(data, "editionId", "edition_id"))
+    if edition.id != report.current_edition_id:
+        raise ApiError(409, "REPORT_NOT_EDITABLE", "只能修改当前版本。")
+    if edition.status not in ("draft", "rejected"):
+        raise ApiError(409, "REPORT_NOT_EDITABLE", "已提交或已发布的报告不可直接编辑，请使用更正生成新版本。")
+    expected = pick(data, "expectedVersion", "expected_version", "version")
+    if expected is not None and int(expected) != int(edition.version):
+        raise ApiError(409, "VERSION_CONFLICT", "报告草稿已被其他人修改，请刷新后重试。", currentVersion=edition.version)
+
+    def handler():
+        changed = _apply_edition_fields(db, user, report, edition, data)
+        if not changed:
+            raise validation_error("body", "没有可更新的字段。", "empty")
+        edition.version = int(edition.version or 0) + 1
+        if edition.status == "rejected":
+            edition.status = "draft"
+            report.status = "draft"
+        report.updated_at = utcnow()
+        audit_event(db, request, user, "report.update", "report_edition", edition.id, scope_id=report.scope_id, diff={"fields": changed, "version": edition.version, "rev": edition.rev})
+        db.commit()
+        return wrap(report_dict(db, report), request), 200
+
+    return idempotent(db, user, request, f"report.update:{report.id}", data, handler)
+
+
+def _notify_reviewers(db: DBSession, report: Report, edition: ReportEdition, author, reason_text: str = "") -> int:
+    count = 0
+    for reviewer in reviewers_for_scope(db, report.scope_id, exclude_user_id=author.id):
+        notify_user(
+            db, reviewer.id, kind="todo", title=f"待审核报告：{edition.title}"[:500],
+            body=reason_text or "报告已提交审核，请检查受众可见性与引用。",
+            dedupe_key=f"report-review:{edition.id}:{reviewer.id}:v{edition.version}",
+            reason={"reportId": report.id, "editionId": edition.id, "objectType": "report", "objectId": report.id},
+        )
+        count += 1
+    return count
+
+
+def _audit_action(db: DBSession, request: Request, user, report: Report, edition: ReportEdition, action: str, extra: Optional[dict] = None) -> None:
+    diff = {
+        "action": action, "reportId": report.id, "editionId": edition.id, "rev": edition.rev,
+        "status": edition.status, "reportStatus": report.status, "version": edition.version,
+        "audienceScopeId": edition.audience_scope_id, "audienceClassification": edition.audience_classification,
+    }
+    if extra:
+        diff.update(extra)
+    audit_event(db, request, user, f"report.{action}", "report_edition", edition.id, scope_id=report.scope_id, diff=diff)
+
+
+@router.post("/reports/{report_id}/actions")
+def report_action(
+    report_id: str,
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    report = _get_report_or_404(db, report_id)
+    action = str(data.get("action") or "").strip().lower()
+    if action not in ("submit", "approve", "reject", "publish", "withdraw", "correct"):
+        raise validation_error("action", "action 必须是 submit、approve、reject、publish、withdraw 或 correct。", "invalid")
+    edition = _get_edition_for_report(db, report, pick(data, "editionId", "edition_id"))
+    if edition.id != report.current_edition_id and action != "correct":
+        raise ApiError(409, "REPORT_NOT_EDITABLE", "只能对当前版本执行该操作。")
+    is_author = edition.author_id == user.id or report.owner_id == user.id
+    can_review = has_review_role(db, user, report.scope_id)
+    reason = str(data.get("reason") or "").strip()
+
+    def require_reviewer():
+        if user.id == edition.author_id:
+            raise ApiError(403, "SELF_REVIEW", "作者不能审核或发布自己提交的报告，请由其他审核人处理。")
+        if not can_review:
+            raise ApiError(403, "FORBIDDEN", "需要该范围的审核人或团队负责人权限。")
+        if not can_read(db, user, scope_id=edition.audience_scope_id or report.scope_id, classification=edition.audience_classification or report.classification):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+
+    def handler():
+        nonlocal edition, report
+        extra: dict = {}
+        if action == "submit":
+            if not is_author:
+                raise ApiError(403, "FORBIDDEN", "只有报告作者或所有者可以提交审核。")
+            if edition.status not in ("draft", "rejected"):
+                raise ApiError(409, "INVALID_STATE", "只有草稿或被退回的报告可以提交审核。")
+            changed = _apply_edition_fields(db, user, report, edition, data)
+            if not edition.sections:
+                raise validation_error("sections", "报告至少需要一个章节。", "required")
+            edition.status = "in_review"
+            edition.approver_id = None
+            edition.decision_reason = None
+            edition.version = int(edition.version or 0) + 1
+            report.status = "in_review"
+            report.updated_at = utcnow()
+            notified = _notify_reviewers(db, report, edition, user)
+            extra = {"changedFields": changed, "reviewerNotified": notified}
+            _audit_action(db, request, user, report, edition, action, extra)
+            db.commit()
+        elif action == "approve":
+            if edition.id != report.current_edition_id:
+                raise ApiError(409, "INVALID_STATE", "只能审核当前版本。")
+            require_reviewer()
+            if edition.status != "in_review":
+                raise ApiError(409, "INVALID_STATE", "只有待审核报告可以批准。")
+            edition.approver_id = user.id
+            edition.decision_reason = reason or "审核通过"
+            edition.version = int(edition.version or 0) + 1
+            report.status = "in_review"
+            report.updated_at = utcnow()
+            if edition.author_id != user.id:
+                notify_user(
+                    db, edition.author_id, kind="update", title=f"报告已通过审核：{edition.title}"[:500],
+                    body="审核人已批准，可由审核人/团队负责人发布（作者不能审批自己的报告）。",
+                    dedupe_key=f"report-approved:{edition.id}:v{edition.version}",
+                    reason={"reportId": report.id, "editionId": edition.id, "objectType": "report", "objectId": report.id},
+                )
+            extra = {"approverId": user.id, "approved": True}
+            _audit_action(db, request, user, report, edition, action, extra)
+            db.commit()
+        elif action == "reject":
+            require_reviewer()
+            if edition.status != "in_review":
+                raise ApiError(409, "INVALID_STATE", "只有待审核报告可以退回。")
+            if not reason:
+                raise validation_error("reason", "退回报告必须填写理由。", "required")
+            edition.status = "rejected"
+            edition.approver_id = user.id
+            edition.decision_reason = reason
+            edition.version = int(edition.version or 0) + 1
+            report.status = "rejected"
+            report.updated_at = utcnow()
+            if edition.author_id != user.id:
+                notify_user(
+                    db, edition.author_id, kind="todo", title=f"报告被退回：{edition.title}"[:500],
+                    body=reason[:500], dedupe_key=f"report-rejected:{edition.id}:v{edition.version}",
+                    reason={"reportId": report.id, "editionId": edition.id, "objectType": "report", "objectId": report.id},
+                )
+            extra = {"rejectReasonWritten": True}
+            _audit_action(db, request, user, report, edition, action, extra)
+            db.commit()
+        elif action == "publish":
+            require_reviewer()
+            if edition.status != "in_review":
+                raise ApiError(409, "INVALID_STATE", "只有待审核报告可以发布。")
+            aud_scope_id, aud_class = _validate_audience(
+                db, user, report,
+                pick(data, "audienceScopeId", "audience_scope_id") or (edition.audience_scope_id or report.scope_id),
+                pick(data, "audienceClassification", "audience_classification") or (edition.audience_classification or report.classification),
+            )
+            refs = normalize_refs(edition.input_refs or [])
+            failures = check_refs_audience(db, refs, aud_scope_id, aud_class)
+            if failures:
+                # Nothing has been committed yet; the edition stays in_review.
+                raise ApiError(
+                    422, "AUDIENCE_SCOPE_VIOLATION",
+                    "报告包含目标受众不可读的引用，请移除受限材料后重试；未发布。",
+                    [{"field": "inputRefs", "message": f"{f.get('type')}:{f.get('id')} {f.get('reason', '对受众不可读')}", "code": "audience_scope"} for f in failures],
+                    unreadableRefs=failures,
+                )
+            edition.audience_scope_id = aud_scope_id
+            edition.audience_classification = aud_class
+            now = utcnow()
+            scope = db.get(Scope, aud_scope_id)
+            edition.status = "published"
+            if not edition.approver_id:
+                edition.approver_id = user.id
+            if edition.approver_id == edition.author_id:
+                raise ApiError(403, "SELF_REVIEW", "作者不能作为自己报告的审批人。")
+            edition.published_at = now
+            edition.merged_into_edition_id = None
+            edition.decision_reason = None
+            edition.watermark = f"{scope.name if scope else aud_scope_id}/{aud_class}/v{edition.rev}/{now.isoformat()}/{user.email}"
+            edition.version = int(edition.version or 0) + 1
+            report.status = "published"
+            report.current_edition_id = edition.id
+            report.updated_at = now
+            _audit_action(db, request, user, report, edition, action, {"publishedAt": now.isoformat(), "watermarkIssued": True})
+            db.commit()
+        elif action == "withdraw":
+            require_reviewer()
+            if edition.status != "published":
+                raise ApiError(409, "INVALID_STATE", "只有已发布报告可以撤回。")
+            now = utcnow()
+            edition.status = "withdrawn"
+            edition.version = int(edition.version or 0) + 1
+            report.status = "withdrawn"
+            report.updated_at = now
+            extra = {"withdrawnAt": now.isoformat()}
+            _audit_action(db, request, user, report, edition, action, extra)
+            db.commit()
+        elif action == "correct":
+            if edition.status != "published":
+                raise ApiError(409, "INVALID_STATE", "只有已发布报告可以更正并生成新草稿。")
+            if not (is_author or can_review):
+                raise ApiError(403, "FORBIDDEN", "只有作者、审核人或团队负责人可以更正报告。")
+            max_rev = int(db.scalar(select(func.max(ReportEdition.rev)).where(ReportEdition.report_id == report.id)) or edition.rev)
+            new_edition = ReportEdition(
+                report_id=report.id, rev=max_rev + 1, title=edition.title,
+                sections=copy.deepcopy(edition.sections or []), input_refs=copy.deepcopy(edition.input_refs or []),
+                status="draft", author_id=user.id, approver_id=None,
+                audience_scope_id=edition.audience_scope_id, audience_classification=edition.audience_classification,
+                decision_reason=None, version=1,
+            )
+            db.add(new_edition)
+            db.flush()
+            # The old published edition is immutable: overrides only apply to the new draft.
+            changed = _apply_edition_fields(db, user, report, new_edition, data)
+            old_edition_id = edition.id
+            edition.status = "superseded"
+            edition.merged_into_edition_id = new_edition.id
+            edition.version = int(edition.version or 0) + 1
+            report.current_edition_id = new_edition.id
+            report.status = "draft"
+            report.cutoff = utcnow()
+            report.updated_at = utcnow()
+            reopened = reopen_tasks_for_refs(db, (edition.input_refs or []) + (new_edition.input_refs or []), user.id, reason or "报告更正，需复核受影响任务。")
+            for reviewer in reviewers_for_scope(db, report.scope_id, exclude_user_id=user.id):
+                notify_user(
+                    db, reviewer.id, kind="todo", title=f"报告更正草稿待审：{new_edition.title}"[:500],
+                    body="已生成保留旧版的新草稿，请重新审核后再发布。",
+                    dedupe_key=f"report-correction:{new_edition.id}:{reviewer.id}",
+                    reason={"reportId": report.id, "editionId": new_edition.id, "objectType": "report", "objectId": report.id},
+                )
+            extra = {
+                "previousEditionId": old_edition_id, "previousEditionStatus": "superseded",
+                "newEditionId": new_edition.id, "newRev": new_edition.rev,
+                "changedFields": changed, "reopenedTasks": len(reopened),
+            }
+            _audit_action(db, request, user, report, new_edition, action, extra)
+            db.commit()
+            out = report_dict(db, report)
+            out.update({"action": action, "previousEditionStatus": "superseded", "previousEditionId": old_edition_id, "newEditionId": new_edition.id, "reopenedTasks": len(reopened)})
+            return wrap(out, request), 200
+        out = report_dict(db, report)
+        out["action"] = action
+        out.update(extra)
+        return wrap(out, request), 200
+
+    return idempotent(db, user, request, f"report.action:{report.id}", data, handler)
+
+
+# ---------------------------------------------------------------------------
+# Report schedules
+# ---------------------------------------------------------------------------
+
+
+def _schedule_dict(schedule: ReportSchedule) -> dict:
+    return {
+        "id": schedule.id, "reportId": schedule.report_id, "cadence": schedule.cadence, "timezone": schedule.timezone,
+        "windowKey": schedule.window_key, "nextRunAt": iso(schedule.next_run_at), "lastRunAt": iso(schedule.last_run_at),
+        "enabled": schedule.enabled, "scopeId": schedule.scope_id, "createdAt": iso(schedule.created_at), "updatedAt": iso(schedule.updated_at),
+    }
+
+
+def _next_run(now: datetime, cadence: str, tz_name: str, explicit: Optional[datetime]) -> datetime:
+    if explicit is not None:
+        return explicit
+    delta = {"daily": timedelta(days=1), "weekly": timedelta(days=7), "monthly": timedelta(days=30)}[cadence]
+    return now + delta
+
+
+@router.get("/schedules")
+def list_schedules(request: Request, reportId: Optional[str] = None, user=Depends(get_current_user), db: DBSession = Depends(get_db)):
+    if reportId:
+        report = _get_report_or_404(db, reportId)
+        if not _can_view_report(db, user, report):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        rows = db.scalars(select(ReportSchedule).where(ReportSchedule.report_id == report.id).order_by(ReportSchedule.created_at.desc())).all()
+    else:
+        rows = [s for s in db.scalars(select(ReportSchedule).order_by(ReportSchedule.created_at.desc())).all()
+                if (lambda r: r is not None and _can_view_report(db, user, r))(db.get(Report, s.report_id))]
+    return wrap({"items": [_schedule_dict(s) for s in rows], "total": len(rows)}, request)
+
+
+@router.post("/schedules")
+def create_schedule(
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    report_id = pick(data, "reportId", "report_id")
+    if not report_id:
+        raise validation_error("reportId", "reportId 不能为空。", "required")
+    report = _get_report_or_404(db, str(report_id))
+    if not (_can_edit_report(db, user, report) or has_review_role(db, user, report.scope_id)):
+        if not can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        raise ApiError(403, "FORBIDDEN", "只有报告所有者、作者或团队负责人可以创建定时计划。")
+    cadence = str(data.get("cadence") or "weekly")
+    if cadence not in CADENCES:
+        raise validation_error("cadence", "cadence 必须是 daily、weekly 或 monthly。", "invalid")
+    tz_name = str(data.get("timezone") or "Asia/Shanghai")
+    try:
+        ZoneInfo(tz_name)
+    except Exception:
+        raise validation_error("timezone", "时区无效。", "invalid")
+    next_run = _next_run(utcnow(), cadence, tz_name, parse_dt(pick(data, "nextRunAt", "next_run_at"), "nextRunAt"))
+
+    def handler():
+        schedule = ReportSchedule(
+            report_id=report.id, cadence=cadence, timezone=tz_name, next_run_at=next_run, enabled=True, scope_id=report.scope_id,
+        )
+        db.add(schedule)
+        db.flush()
+        audit_event(db, request, user, "report.schedule.create", "report_schedule", schedule.id, scope_id=report.scope_id, diff={"reportId": report.id, "cadence": cadence, "timezone": tz_name})
+        db.commit()
+        return wrap(_schedule_dict(schedule), request), 201
+
+    return idempotent(db, user, request, "report.schedule.create", data, handler)
+
+
+@router.post("/schedules/{schedule_id}/run")
+def run_schedule(
+    schedule_id: str,
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    schedule = found_or_404(db.get(ReportSchedule, schedule_id))
+    report = _get_report_or_404(db, schedule.report_id)
+    if not (_can_edit_report(db, user, report) or has_review_role(db, user, report.scope_id)):
+        if not can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        raise ApiError(403, "FORBIDDEN", "没有运行该报告计划的权限。")
+    tz_name = schedule.timezone or "Asia/Shanghai"
+    zone = ZoneInfo(tz_name)
+    local_date_raw = data.get("localDate") or data.get("local_date")
+    if local_date_raw:
+        try:
+            local_date = date.fromisoformat(str(local_date_raw))
+        except Exception:
+            raise validation_error("localDate", "localDate 必须是 YYYY-MM-DD。", "format")
+    else:
+        local_date = utcnow().astimezone(zone).date()
+    window_key = f"{local_date.isoformat()}:{schedule.cadence}"
+
+    def handler():
+        current = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+        if schedule.window_key == window_key:
+            return wrap({
+                "schedule": _schedule_dict(schedule), "reportId": report.id,
+                "edition": edition_dict(db, current) if current else None,
+                "created": False, "deduplicated": True, "windowKey": window_key, "published": False,
+            }, request), 200
+        now = utcnow()
+        if current is not None and current.status in ("draft", "in_review", "rejected"):
+            # Never pile up multiple unpublished drafts for the same report.
+            schedule.window_key = window_key
+            schedule.last_run_at = now
+            schedule.next_run_at = _next_run(now, schedule.cadence, tz_name, None)
+            audit_event(db, request, user, "report.schedule.run", "report_schedule", schedule.id, scope_id=report.scope_id, diff={"windowKey": window_key, "created": False, "existingDraft": True, "published": False})
+            db.commit()
+            return wrap({
+                "schedule": _schedule_dict(schedule), "reportId": report.id,
+                "edition": edition_dict(db, current), "created": False, "deduplicated": False,
+                "existingDraft": True, "windowKey": window_key, "published": False,
+                "note": "已有未提交草稿，不再重复生成；未审批不会自动发布。",
+            }, request), 200
+        base = current
+        if base is None:
+            base = db.scalar(select(ReportEdition).where(ReportEdition.report_id == report.id).order_by(ReportEdition.rev.desc()).limit(1))
+        if base is None:
+            raise ApiError(409, "REPORT_EMPTY", "报告没有可用的基础版本。")
+        max_rev = int(db.scalar(select(func.max(ReportEdition.rev)).where(ReportEdition.report_id == report.id)) or 0)
+        new_edition = ReportEdition(
+            report_id=report.id, rev=max_rev + 1, title=base.title,
+            sections=copy.deepcopy(base.sections or DEFAULT_SECTIONS),
+            input_refs=copy.deepcopy(base.input_refs or []),
+            status="draft", author_id=user.id, approver_id=None,
+            audience_scope_id=base.audience_scope_id or report.scope_id,
+            audience_classification=base.audience_classification or report.classification,
+            decision_reason=None, version=1,
+        )
+        db.add(new_edition)
+        db.flush()
+        report.current_edition_id = new_edition.id
+        report.status = "draft"
+        report.cutoff = now
+        report.updated_at = now
+        schedule.window_key = window_key
+        schedule.last_run_at = now
+        schedule.next_run_at = _next_run(now, schedule.cadence, tz_name, None)
+        audit_event(db, request, user, "report.schedule.run", "report_schedule", schedule.id, scope_id=report.scope_id, diff={"windowKey": window_key, "created": True, "editionId": new_edition.id, "rev": new_edition.rev, "published": False})
+        db.commit()
+        return wrap({
+            "schedule": _schedule_dict(schedule), "reportId": report.id, "edition": edition_dict(db, new_edition),
+            "report": report_dict(db, report), "created": True, "deduplicated": False, "existingDraft": False,
+            "windowKey": window_key, "published": False,
+            "note": "已生成草稿，需经另一名审核人批准并发布，未审批不会自动发布。",
+        }, request), 201
+
+    return idempotent(db, user, request, f"report.schedule.run:{schedule.id}", data, handler)
+
+
+# ---------------------------------------------------------------------------
+# Exports
+# ---------------------------------------------------------------------------
+
+
+def _csv_safe(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if text and text.lstrip()[:1] in ("=", "+", "-", "@"):
+        return "'" + text
+    return text
+
+
+def _render_export(db: DBSession, report: Report, export: ReportExport, edition: ReportEdition, target: ReportEdition, operator_email: str) -> str:
+    scope_id, classification = _audience(db, report, target)
+    scope = db.get(Scope, scope_id)
+    created = export.created_at.replace(tzinfo=timezone.utc) if export.created_at.tzinfo is None else export.created_at
+    watermark = f"{scope.name if scope else scope_id}/{classification}/v{target.rev}/{created.isoformat()}/{operator_email or export.user_id}"
+    superseded = target.id != edition.id
+    original_status = edition.status
+    notice = None
+    if superseded:
+        notice = f"原导出版本 v{edition.rev} 已被更正版本 v{target.rev} 取代；以下为更正版本内容，旧版状态保留用于追溯。"
+    if export.format == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(["reportTitle", "version", "editionStatus", "section", "content", "watermark", "note"])
+        if notice:
+            writer.writerow([_csv_safe(report.title), _csv_safe(target.rev), _csv_safe(original_status), "旧版提示", _csv_safe(notice), _csv_safe(watermark), _csv_safe("superseded")])
+        for section in target.sections or []:
+            writer.writerow([
+                _csv_safe(target.title),
+                _csv_safe(target.rev),
+                _csv_safe(target.status),
+                _csv_safe(section.get("title") or section.get("key") or ""),
+                _csv_safe(section.get("body") or ""),
+                _csv_safe(watermark),
+                _csv_safe("corrected_superseded" if superseded else target.status),
+            ])
+        return buf.getvalue()
+    lines = [
+        f"# {target.title}",
+        "",
+        f"> 水印：{watermark}",
+        f"> 版本：v{target.rev}（{target.status}；导出格式版本 v{edition.rev} 原状态 {original_status}）",
+        f"> 范围/密级：{scope.name if scope else scope_id} / {classification}",
+    ]
+    if notice:
+        lines.append(f"> 旧版说明：{notice}")
+    lines.append("")
+    for section in target.sections or []:
+        lines.append(f"## {section.get('title') or section.get('key') or '章节'}")
+        lines.append("")
+        lines.append(str(section.get("body") or ""))
+        lines.append("")
+    lines.append(f"---\n水印：{watermark}")
+    return "\n".join(lines)
+
+
+@router.post("/exports")
+def create_export(
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    edition_id = pick(data, "editionId", "edition_id")
+    if not edition_id:
+        raise validation_error("editionId", "editionId 不能为空。", "required")
+    fmt = str(data.get("format") or "markdown").lower()
+    if fmt not in FORMATS:
+        raise validation_error("format", "format 必须是 markdown 或 csv。", "invalid")
+    edition = found_or_404(db.get(ReportEdition, str(edition_id)))
+    report = _get_report_or_404(db, edition.report_id)
+    scope_id, classification = _audience(db, report, edition)
+    if not can_read(db, user, scope_id=scope_id, classification=classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not (user.id in (edition.author_id, report.owner_id) or "admin" in (user.roles or [])):
+        raise ApiError(403, "FORBIDDEN", "只有报告作者/所有者或管理员可以导出。")
+    if edition.status not in PUBLISHED_STATES and edition.status not in ("draft", "in_review", "rejected"):
+        raise ApiError(409, "INVALID_STATE", "当前版本不可导出。")
+
+    def handler():
+        now = utcnow()
+        scope = db.get(Scope, scope_id)
+        watermark = f"{scope.name if scope else scope_id}/{classification}/v{edition.rev}/{now.isoformat()}/{user.email}"
+        filename = safe_filename(f"report-{report.id}-v{edition.rev}.{ 'md' if fmt == 'markdown' else 'csv' }")
+        export = ReportExport(
+            edition_id=edition.id, format=fmt, user_id=user.id, scope_id=scope_id,
+            classification=classification, watermark=watermark, filename=filename,
+        )
+        db.add(export)
+        db.flush()
+        audit_event(
+            db, request, user, "report.export", "report_export", export.id, scope_id=scope_id,
+            diff={"reportId": report.id, "editionId": edition.id, "rev": edition.rev, "format": fmt, "watermarkIssued": True},
+        )
+        db.commit()
+        return wrap({**export_dict(export), "reportId": report.id, "rev": edition.rev}, request), 201
+
+    return idempotent(db, user, request, "report.export", data, handler)
+
+
+@router.get("/exports/{export_id}/download")
+def download_export(export_id: str, request: Request, user=Depends(get_current_user), db: DBSession = Depends(get_db)):
+    export = found_or_404(db.get(ReportExport, export_id))
+    edition = found_or_404(db.get(ReportEdition, export.edition_id))
+    report = _get_report_or_404(db, edition.report_id)
+    target = edition
+    if edition.status == "superseded" and edition.merged_into_edition_id:
+        corrected = db.get(ReportEdition, edition.merged_into_edition_id)
+        if corrected is not None and corrected.status in ("published", "corrected", "withdrawn"):
+            target = corrected
+        elif corrected is None:
+            corrected = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+            if corrected is not None and corrected.status in ("published", "corrected", "withdrawn"):
+                target = corrected
+    scope_id, classification = _audience(db, report, target)
+    # Re-authorize on every download using the current/corrected edition's audience scope/classification.
+    if not can_read(db, user, scope_id=scope_id, classification=classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not (export.user_id == user.id or target.author_id == user.id or report.owner_id == user.id or "admin" in (user.roles or [])):
+        raise ApiError(403, "FORBIDDEN", "无权下载该导出文件。")
+    operator = db.get(User, export.user_id)
+    operator_email = operator.email if operator else ""
+    content = _render_export(db, report, export, edition, target, operator_email)
+    media_type = "text/csv" if export.format == "csv" else "text/markdown"
+    filename = safe_filename(export.filename or f"report-{report.id}-v{target.rev}.{'csv' if export.format == 'csv' else 'md'}")
+    audit_event(
+        db, request, user, "report.export_download", "report_export", export.id, scope_id=scope_id,
+        diff={"reportId": report.id, "sourceEditionId": edition.id, "servedEditionId": target.id, "sourceStatus": edition.status, "servedStatus": target.status, "format": export.format},
+    )
+    db.commit()
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Export-Id": export.id,
+        "X-Edition-Status": edition.status,
+        "X-Served-Edition-Status": target.status,
+        "X-Served-Edition-Rev": str(target.rev),
+        "Cache-Control": "no-store",
+    }
+    if target.id != edition.id:
+        headers["X-Superseded-By"] = target.id
+    return Response(content=content, media_type=media_type, headers=headers)
