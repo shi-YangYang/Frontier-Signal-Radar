@@ -63,7 +63,7 @@ from ..serializers import (
     post_dict,
     task_dict,
 )
-from ..services import scoring
+from ..services import ai, ai_enrichment, model_gateway, scoring
 
 router = APIRouter()
 MIN_ISO = "0001-01-01T00:00:00+00:00"
@@ -359,22 +359,25 @@ def get_event_impacts(event_id: str, request: Request, user=Depends(get_current_
     return wrap({"eventId": event.id, "items": impacts, "total": len(impacts), "reason": reason}, request)
 
 
-def _generate_impact(db: DBSession, user, event: Event, profile: Optional[Profile]) -> tuple:
-    if profile is None:
-        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-    if not can_read(db, user, scope_id=profile.scope_id, classification=profile.classification, owner_id=profile.owner_id, object_type="profile", object_id=profile.id):
-        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-    revision = current_revision(db, event)
-    if revision is None:
-        raise ApiError(409, "EVENT_REVISION_MISSING", "事件缺少当前修订，无法生成影响分析。")
-    profile_rev = db.get(ProfileRevision, profile.current_revision_id) if profile.current_revision_id else None
-    if profile.status != "active" or profile_rev is None or profile_rev.status != "active":
-        raise ApiError(409, "PROFILE_NOT_ACTIVE", "画像未生效或尚未通过复核，不能生成影响分析。")
-    expiry = profile_rev.expiry
-    if expiry is not None:
-        exp = expiry.replace(tzinfo=timezone.utc) if expiry.tzinfo is None else expiry.astimezone(timezone.utc)
-        if exp <= utcnow():
-            raise ApiError(409, "PROFILE_EXPIRED", "画像已过期，暂停新判断；请复核后再生成影响分析。")
+def _analysis_budget_guard(db: DBSession) -> dict:
+    budget = ai.budget_status(db)
+    if budget.get("paused"):
+        raise ApiError(
+            503, "MODEL_BUDGET_EXHAUSTED",
+            "模型预算已用尽，智能分析已暂停；关键词检索与人工报告仍可使用。",
+            retryable=True, budgetStatus=budget,
+        )
+    return budget
+
+
+def _rules_impact(
+    db: DBSession,
+    user,
+    event: Event,
+    revision: EventRevision,
+    profile: Profile,
+    profile_rev: ProfileRevision,
+) -> tuple:
     existing = db.scalar(
         select(Impact).where(
             Impact.event_revision_id == revision.id,
@@ -385,14 +388,7 @@ def _generate_impact(db: DBSession, user, event: Event, profile: Optional[Profil
     )
     if existing is not None:
         return existing, True
-    evidence_ids = []
-    for ev in db.scalars(
-        select(Evidence).join(EventEvidence, EventEvidence.evidence_id == Evidence.id).where(EventEvidence.event_id == event.id)
-    ).all():
-        if ev.status != "active" or ev.rights == "link_only":
-            continue
-        if can_read(db, user, scope_id=ev.scope_id, classification=ev.classification, object_type="evidence", object_id=ev.id):
-            evidence_ids.append(ev.id)
+    evidence_ids = [ev.id for ev in ai_enrichment.readable_event_evidence(db, user, event)]
     deps = profile_rev.dependencies if isinstance(profile_rev.dependencies, dict) else {}
     dep_text = "、".join(str(x) for x in (deps.get("products") or []) + (deps.get("workloads") or [])) or "画像声明的依赖项"
     hypothesis = (
@@ -423,6 +419,198 @@ def _generate_impact(db: DBSession, user, event: Event, profile: Optional[Profil
     return impact, False
 
 
+def _generate_impact(db: DBSession, user, event: Event, profile: Optional[Profile]) -> tuple:
+    if profile is None:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not can_read(db, user, scope_id=profile.scope_id, classification=profile.classification, owner_id=profile.owner_id, object_type="profile", object_id=profile.id):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    revision = current_revision(db, event)
+    if revision is None:
+        raise ApiError(409, "EVENT_REVISION_MISSING", "事件缺少当前修订，无法生成影响分析。")
+    profile_rev = db.get(ProfileRevision, profile.current_revision_id) if profile.current_revision_id else None
+    if profile.status != "active" or profile_rev is None or profile_rev.status != "active":
+        raise ApiError(409, "PROFILE_NOT_ACTIVE", "画像未生效或尚未通过复核，不能生成影响分析。")
+    expiry = profile_rev.expiry
+    if expiry is not None:
+        exp = expiry.replace(tzinfo=timezone.utc) if expiry.tzinfo is None else expiry.astimezone(timezone.utc)
+        if exp <= utcnow():
+            raise ApiError(409, "PROFILE_EXPIRED", "画像已过期，暂停新判断；请复核后再生成影响分析。")
+    _analysis_budget_guard(db)
+    config = model_gateway.resolve_model_config(db)
+    if not config.get("enabled"):
+        impact, reused = _rules_impact(db, user, event, revision, profile, profile_rev)
+        return impact, reused, {
+            "degraded": False, "degradedReason": None, "analysisRunId": None,
+            "gaps": [], "impacts": [impact], "model": "offline-rules",
+        }
+
+    event_revision = f"{event.id}-r{event.current_rev}"
+    model_requested = str(config.get("model") or "offline-rules")
+    input_refs = [
+        {"eventId": event.id, "rev": event.current_rev},
+        {"profileId": profile.id, "profileRevisionId": profile_rev.id},
+    ]
+    cache_key = f"impact:{event.id}:r{event.current_rev}:{profile_rev.id}:{model_requested}"[:128]
+    existing = db.scalar(
+        select(Impact)
+        .where(
+            Impact.event_revision_id == revision.id,
+            Impact.profile_revision_id == profile_rev.id,
+            Impact.analysis_version == "v2",
+            Impact.status == "active",
+        )
+        .order_by(Impact.created_at.desc())
+    )
+    if existing is not None:
+        return existing, True, {
+            "degraded": False, "degradedReason": None, "analysisRunId": None,
+            "gaps": [], "impacts": [existing], "model": existing.model,
+        }
+
+    def record(
+        *,
+        status: str,
+        validation: dict,
+        output: dict,
+        error: Optional[str] = None,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        cost_usd: float = 0.0,
+        latency_ms: int = 0,
+        model: str = "offline-rules",
+    ) -> str:
+        run = ai_enrichment.record_run(
+            db,
+            task="impact",
+            scope_id=profile.scope_id,
+            classification=profile.classification,
+            input_refs=input_refs,
+            model=model,
+            prompt_rev=ai_enrichment.IMPACT_PROMPT_REV,
+            status=status,
+            validation=validation,
+            output=output,
+            cache_key=cache_key,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=cost_usd,
+            latency_ms=latency_ms,
+            created_by=user.id,
+            error=error,
+        )
+        return run.id
+
+    def degraded_info(impact: Impact, reused: bool, *, reason: str, error_code: str, **run_stats) -> tuple:
+        run_id = record(
+            status="degraded",
+            validation=ai_enrichment.validation_metadata(
+                ok=False,
+                attempts=int(run_stats.pop("attempts", 0)),
+                fallback=True,
+                reason=error_code,
+                model_requested=model_requested,
+            ),
+            output={
+                "eventId": event.id,
+                "eventRevision": event_revision,
+                "profileRevisionId": profile_rev.id,
+                "impactIds": [impact.id],
+            },
+            error=error_code,
+            **run_stats,
+        )
+        return impact, reused, {
+            "degraded": True, "degradedReason": reason, "analysisRunId": run_id,
+            "gaps": [], "impacts": [impact], "model": "offline-rules",
+        }
+
+    model_evidence = ai_enrichment.readable_event_evidence(db, user, event, require_quote=True, for_model=True)
+    if profile.classification == "restricted" or event.classification == "restricted":
+        impact, reused = _rules_impact(db, user, event, revision, profile, profile_rev)
+        return degraded_info(
+            impact, reused,
+            reason="受限内容不发送给外部模型，已降级为离线规则生成。",
+            error_code="RESTRICTED_CONTENT_LOCAL_ONLY",
+            attempts=0,
+        )
+    if not model_evidence:
+        impact, reused = _rules_impact(db, user, event, revision, profile, profile_rev)
+        return degraded_info(
+            impact, reused,
+            reason="当前事件没有可供模型使用的可读证据，已降级为离线规则生成。",
+            error_code="MODEL_NO_EVIDENCE",
+            attempts=0,
+        )
+    try:
+        outcome = ai_enrichment.generate_impacts(
+            config=config,
+            user=user,
+            event=event,
+            profile=profile,
+            profile_rev=profile_rev,
+            evidences=model_evidence,
+        )
+    except ai_enrichment.ModelInvocationError as exc:
+        impact, reused = _rules_impact(db, user, event, revision, profile, profile_rev)
+        return degraded_info(
+            impact, reused,
+            reason="模型调用失败或输出未通过校验，已降级为离线规则生成；请以证据与人工复核为准。",
+            error_code=exc.code,
+            attempts=exc.attempts,
+            tokens_in=exc.tokens_in,
+            tokens_out=exc.tokens_out,
+            cost_usd=exc.cost_usd,
+            latency_ms=exc.latency_ms,
+        )
+    payload = outcome["payload"]
+    impacts: List[Impact] = []
+    for item in payload["impacts"]:
+        impact = Impact(
+            event_revision_id=revision.id,
+            profile_revision_id=profile_rev.id,
+            scope_id=profile.scope_id,
+            classification=profile.classification,
+            hypothesis=item["hypothesis"],
+            condition=item["condition"],
+            check=item["check"],
+            evidence_ids=list(item["evidenceIds"]),
+            status="active",
+            generated_by="model",
+            model=outcome["model"],
+            analysis_version="v2",
+        )
+        db.add(impact)
+        db.flush()
+        impacts.append(impact)
+    run_id = record(
+        status="succeeded",
+        validation=ai_enrichment.validation_metadata(
+            ok=True,
+            attempts=outcome["attempts"],
+            repaired=outcome["repaired"],
+            fallback=False,
+        ),
+        output={
+            "eventId": event.id,
+            "eventRevision": event_revision,
+            "profileRevisionId": profile_rev.id,
+            "impactIds": [impact.id for impact in impacts],
+            "impactCount": len(impacts),
+        },
+        model=outcome["model"],
+        tokens_in=outcome["tokens_in"],
+        tokens_out=outcome["tokens_out"],
+        cost_usd=outcome["cost_usd"],
+        latency_ms=outcome["latency_ms"],
+    )
+    info = {
+        "degraded": False, "degradedReason": None, "analysisRunId": run_id,
+        "gaps": list(payload.get("gaps") or []), "impacts": impacts, "model": outcome["model"],
+        "eventRevisionId": revision.id, "profileRevisionId": profile_rev.id, "profileRev": profile_rev.rev,
+    }
+    return (impacts[0] if impacts else None), False, info
+
+
 @router.post("/events/{event_id}/impacts/generate")
 def generate_event_impact(
     event_id: str,
@@ -441,14 +629,59 @@ def generate_event_impact(
 
     def handler():
         profile = db.get(Profile, profile_id)
-        impact, reused = _generate_impact(db, user, event, profile)
-        if not reused:
-            audit_event(
-                db, request, user, "impact.generate", "impact", impact.id, scope_id=impact.scope_id,
-                diff={"eventId": event.id, "eventRevisionId": impact.event_revision_id, "profileRevisionId": impact.profile_revision_id, "generatedBy": "rules"},
-            )
+        impact, reused, info = _generate_impact(db, user, event, profile)
+        if not reused or info.get("analysisRunId") is not None:
+            if not reused:
+                audit_event(
+                    db, request, user, "impact.generate", "impact",
+                    impact.id if impact is not None else (info.get("analysisRunId") or profile_id),
+                    scope_id=impact.scope_id if impact is not None else event.scope_id,
+                    diff={
+                        "eventId": event.id,
+                        "eventRevisionId": impact.event_revision_id if impact is not None else info.get("eventRevisionId"),
+                        "profileRevisionId": impact.profile_revision_id if impact is not None else info.get("profileRevisionId"),
+                        "generatedBy": impact.generated_by if impact is not None else "model",
+                        "model": info.get("model"),
+                        "degraded": bool(info.get("degraded")),
+                        "analysisRunId": info.get("analysisRunId"),
+                    },
+                )
             db.commit()
-        return wrap({**impact_dict(db, impact, user=user), "reused": reused, "generated": not reused}, request), (200 if reused else 201)
+        if impact is not None:
+            payload_out = {
+                **impact_dict(db, impact, user=user),
+                "reused": reused,
+                "generated": not reused,
+                "degraded": bool(info.get("degraded")),
+                "degradedReason": info.get("degradedReason"),
+                "analysisRunId": info.get("analysisRunId"),
+            }
+            if info.get("gaps"):
+                payload_out["gaps"] = info["gaps"]
+            if info.get("impacts") and len(info["impacts"]) > 1:
+                payload_out["impacts"] = [impact_dict(db, item, user=user) for item in info["impacts"]]
+            return wrap(payload_out, request), (200 if reused else 201)
+        payload_out = {
+            "id": None,
+            "eventRevisionId": info.get("eventRevisionId"),
+            "profileRevisionId": info.get("profileRevisionId"),
+            "profileId": profile.id if profile is not None else None,
+            "profileName": profile.name if profile is not None else None,
+            "profileRev": info.get("profileRev"),
+            "scopeId": profile.scope_id if profile is not None else None,
+            "classification": profile.classification if profile is not None else None,
+            "hypothesis": "", "condition": "", "check": "", "evidenceIds": [], "status": "none",
+            "generatedBy": "model", "model": info.get("model"), "analysisVersion": "v2",
+            "profileExpired": False, "profileExpiry": None, "profileReviewedBy": None,
+            "createdAt": None, "updatedAt": None,
+            "reused": False, "generated": False,
+            "degraded": bool(info.get("degraded")),
+            "degradedReason": info.get("degradedReason"),
+            "analysisRunId": info.get("analysisRunId"),
+            "gaps": info.get("gaps") or [],
+            "impacts": [],
+        }
+        return wrap(payload_out, request), 201
 
     return idempotent(db, user, request, f"impact.generate:{event.id}", data, handler)
 
@@ -462,6 +695,41 @@ def generate_event_impact_alias(
     db: DBSession = Depends(get_db),
 ):
     return generate_event_impact(event_id, request, payload, user, db)
+
+
+@router.post("/events/{event_id}/analysis")
+def analyze_event(
+    event_id: str,
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    event = readable_event_by_id(db, user, event_id)
+    if event is None:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    raw_language = pick(data, "language")
+    language = "zh-CN" if raw_language in (None, "") else raw_language
+    if language != "zh-CN":
+        raise validation_error("language", "仅支持 zh-CN。", "invalid")
+    _analysis_budget_guard(db)
+
+    def handler():
+        result = ai_enrichment.analyze_event_proposal(db, user, event, language=language)
+        audit_event(
+            db, request, user, "event.analysis.generate", "event", event.id, scope_id=event.scope_id,
+            diff={
+                "eventRevision": result["eventRevision"],
+                "model": result["model"],
+                "degraded": result["degraded"],
+                "analysisRunId": result["analysisRunId"],
+            },
+        )
+        db.commit()
+        return wrap(result, request), 201
+
+    return idempotent(db, user, request, f"event.analysis:{event.id}", data, handler)
 
 
 @router.post("/events/{event_id}/corrections")

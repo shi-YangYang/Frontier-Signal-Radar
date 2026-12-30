@@ -19,51 +19,53 @@ NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 
 
 class AnalysisValidationError(ValueError):
-    pass
+    def __init__(self, message: str, code: str = "MODEL_OUTPUT_INVALID") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _validate_common(payload: dict, evidence_map: dict[str, Evidence]) -> None:
     required = ["eventRevision", "language", "headline", "facts", "impacts", "unresolved"]
     if not isinstance(payload, dict) or any(key not in payload for key in required):
-        raise AnalysisValidationError("缺少必需字段。")
+        raise AnalysisValidationError("缺少必需字段。", "MODEL_INVALID_FIELDS")
     if set(payload.keys()) - set(required):
-        raise AnalysisValidationError("包含未定义字段。")
+        raise AnalysisValidationError("包含未定义字段。", "MODEL_INVALID_FIELDS")
     if payload["language"] != "zh-CN":
-        raise AnalysisValidationError("language 必须为 zh-CN。")
+        raise AnalysisValidationError("language 必须为 zh-CN。", "MODEL_INVALID_FIELDS")
     if not isinstance(payload["headline"], str) or not (1 <= len(payload["headline"]) <= 90):
-        raise AnalysisValidationError("headline 长度必须为 1-90。")
+        raise AnalysisValidationError("headline 长度必须为 1-90。", "MODEL_INVALID_FIELDS")
     if not isinstance(payload["facts"], list) or not isinstance(payload["impacts"], list) or not isinstance(payload["unresolved"], list):
-        raise AnalysisValidationError("facts / impacts / unresolved 必须为数组。")
+        raise AnalysisValidationError("facts / impacts / unresolved 必须为数组。", "MODEL_INVALID_FIELDS")
     if not payload["facts"] and not payload["unresolved"]:
-        raise AnalysisValidationError("事实为空时必须给出 unresolved。")
+        raise AnalysisValidationError("事实为空时必须给出 unresolved。", "MODEL_INVALID_FIELDS")
     for fact in payload["facts"]:
         if not isinstance(fact, dict) or set(fact.keys()) != {"statement", "evidenceIds"}:
-            raise AnalysisValidationError("fact 字段不合法。")
+            raise AnalysisValidationError("fact 字段不合法。", "MODEL_INVALID_FIELDS")
         statement = fact.get("statement")
         ids = fact.get("evidenceIds")
         if not isinstance(statement, str) or not statement.strip():
-            raise AnalysisValidationError("statement 不能为空。")
+            raise AnalysisValidationError("statement 不能为空。", "MODEL_INVALID_FIELDS")
         if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids):
-            raise AnalysisValidationError("evidenceIds 必须是非空唯一数组。")
+            raise AnalysisValidationError("evidenceIds 必须是非空唯一数组。", "MODEL_INVALID_CITATION")
         combined_text = ""
         for eid in ids:
             ev = evidence_map.get(eid)
             if ev is None or ev.status != "active":
-                raise AnalysisValidationError(f"未知或不可用证据：{eid}")
+                raise AnalysisValidationError(f"未知或不可用证据：{eid}", "MODEL_INVALID_CITATION")
             combined_text += " " + (ev.quote or "")
         # Numeric consistency check: numbers asserted in the fact must appear in cited excerpts.
         for number in NUM_RE.findall(statement):
             if number not in combined_text:
-                raise AnalysisValidationError(f"数字 {number} 未被引用片段支持。")
+                raise AnalysisValidationError(f"数字 {number} 未被引用片段支持。", "MODEL_NUMBER_MISMATCH")
     for impact in payload["impacts"]:
         required_impact = {"profileRevision", "hypothesis", "condition", "check", "evidenceIds"}
         if not isinstance(impact, dict) or set(impact.keys()) != required_impact:
-            raise AnalysisValidationError("impact 字段不合法。")
+            raise AnalysisValidationError("impact 字段不合法。", "MODEL_INVALID_FIELDS")
         if any(not isinstance(impact[k], str) or not impact[k].strip() for k in ("profileRevision", "hypothesis", "condition", "check")):
-            raise AnalysisValidationError("impact 文本字段不能为空。")
+            raise AnalysisValidationError("impact 文本字段不能为空。", "MODEL_INVALID_FIELDS")
         ids = impact.get("evidenceIds")
         if not isinstance(ids, list) or not ids or any(eid not in evidence_map or evidence_map[eid].status != "active" for eid in ids):
-            raise AnalysisValidationError("impact 引用证据无效。")
+            raise AnalysisValidationError("impact 引用证据无效。", "MODEL_INVALID_CITATION")
 
 
 def validate_analysis(payload: dict, evidence_map: dict[str, Evidence]) -> dict:
@@ -71,7 +73,7 @@ def validate_analysis(payload: dict, evidence_map: dict[str, Evidence]) -> dict:
     # link_only sources cannot feed summaries/facts.
     for eid in {eid for fact in payload["facts"] for eid in fact["evidenceIds"]} | {eid for imp in payload["impacts"] for eid in imp["evidenceIds"]}:
         if evidence_map[eid].rights == "link_only":
-            raise AnalysisValidationError("link_only 来源不得进入摘要或事实。")
+            raise AnalysisValidationError("link_only 来源不得进入摘要或事实。", "MODEL_UNSUPPORTED_EVIDENCE")
     return payload
 
 
