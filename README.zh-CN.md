@@ -17,7 +17,7 @@ Frontier-Signal-Radar（FSR，前沿雷达）是一个可自托管的 AI 前沿�
 
 平台面向希望自行掌控部署与数据的团队与研究者：前端使用 Next.js + React + beui，后端使用 FastAPI + SQLAlchemy，生产环境由 PostgreSQL 16、Redis 7、Celery worker/beat 与 Nginx 组成。外部模型、通知渠道与 SSO 都是可选集成；未配置时界面与服务会明确说明不可用，并保留本地工作流——不会伪造调用、投递或登录成功。
 
-延伸阅读：[产品理解](docs/product-understanding.md) · [系统架构](docs/architecture.md) · [模型接入](docs/model-integration.md) · [消息源调研](docs/source-research.md) · [部署指南](docs/deployment.md) · [运维手册](docs/operations.md) · [验收状态](docs/acceptance-status.md)。
+延伸阅读：[产品理解](docs/product-understanding.md) · [产品详细设计](docs/product-design.md) · [系统架构](docs/architecture.md) · [模型接入](docs/model-integration.md) · [消息源调研](docs/source-research.md) · [部署指南](docs/deployment.md) · [运维手册](docs/operations.md) · [验收状态](docs/acceptance-status.md)。
 
 ## 功能概览
 
@@ -94,6 +94,7 @@ Nginx 路由、TLS、迁移、管理员初始化、备份恢复、升级与回�
 ## 文档
 
 - [产品理解](docs/product-understanding.md) — 定位、用户、范围与非目标
+- [产品详细设计](docs/product-design.md) — 四类内容频道、25 个页面/管理板块、跨模块流程、权限矩阵、规则、API/实现映射与当前差距
 - [站点结构](docs/site-structure.md) — 路由、页面行为、视觉与可访问性规范
 - [数据关系](docs/data-relationships.md) — 领域模型、权限、计算口径
 - [服务边界](docs/service-boundaries.md) — 模块职责与处理合同

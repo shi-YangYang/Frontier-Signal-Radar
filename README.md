@@ -17,7 +17,7 @@ Frontier-Signal-Radar (FSR) is a self-hostable AI frontier intelligence platform
 
 The platform is built for teams and researchers who want to run it on their own infrastructure: Next.js + React + beui on the frontend, FastAPI + SQLAlchemy on the backend, PostgreSQL 16 + Redis 7 + Celery worker/beat in production. External models, notification channels and SSO are optional integrations. When they are not configured, the product says so and keeps the local workflow usable — it never fakes a successful call, delivery or sign-in.
 
-Further reading: [Product understanding](docs/product-understanding.md) · [Architecture](docs/architecture.md) · [Model integration](docs/model-integration.md) · [Source research](docs/source-research.md) · [Deployment](docs/deployment.md) · [Operations](docs/operations.md) · [Acceptance status](docs/acceptance-status.md).
+Further reading: [Product understanding](docs/product-understanding.md) · [Detailed product design](docs/product-design.md) · [Architecture](docs/architecture.md) · [Model integration](docs/model-integration.md) · [Source research](docs/source-research.md) · [Deployment](docs/deployment.md) · [Operations](docs/operations.md) · [Acceptance status](docs/acceptance-status.md).
 
 ## Features
 
@@ -94,6 +94,7 @@ See [Deployment](docs/deployment.md) for Nginx routing, TLS, migrations, admin b
 ## Documentation
 
 - [Product understanding](docs/product-understanding.md) — positioning, users, scope, non-goals
+- [Detailed product design](docs/product-design.md) — all four content channels, 25 page/admin modules, flows, permissions, rules, API/implementation mapping and current gaps
 - [Site structure](docs/site-structure.md) — routes, page behavior, visual and accessibility rules
 - [Data relationships](docs/data-relationships.md) — domain model, permissions, scoring formulas
 - [Service boundaries](docs/service-boundaries.md) — module responsibilities and processing contracts
