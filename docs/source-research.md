@@ -4,7 +4,7 @@
 
 ## 1. 结论摘要
 
-1. **四类内容频道共 78 个来源已写入 `packages/sources/catalog.json`，其中 69 个默认来源完成实测并推荐启用**（`ai_dev` 34/默认 27、`hardtech` 20/20、`product_business` 15/13、`industry` 9/9）；覆盖官方实验室博客、论文、开源仓库发布、机器人/芯片/量子/能源/航天/生物、融资/并购/招聘/产品发布与行业政策。RSS/Atom 与 JSON API 可直接由现有 `rss` / `json_api` 适配器解析；9 个 `web_diff` 来源（官方定价页/无 RSS 实验室/机器之心/36氪）默认关闭，需条款确认。
+1. **四类内容频道共 78 个来源已写入 `packages/sources/catalog.json`，其中 69 个默认来源完成实测并推荐启用**（`ai_dev` 34/默认 28、`hardtech` 20/20、`product_business` 15/12、`industry` 9/9）；覆盖官方实验室博客、论文、开源仓库发布、机器人/芯片/量子/能源/航天/生物、融资/并购/招聘/产品发布与行业政策。RSS/Atom 与 JSON API 可直接由现有 `rss` / `json_api` 适配器解析；9 个 `web_diff` 来源（官方定价页/无 RSS 实验室/机器之心/36氪）默认关闭，需条款确认。
 2. **不能用 RSS 的来源不要硬凑**：Anthropic、Meta AI（其 `/blog/rss/` 实测 400）、Mistral、xAI、机器之心（`/rss` 返回 HTML）、36氪（`/feed` 返回 HTML）均为页面型来源，需确认条款后使用 `web_diff`（默认 `link_only`、默认不导入）；机器之心/36氪实测非有效订阅源。
 3. **高摩擦/受限来源走授权接入**：Reddit 未授权 JSON 被 403、RSS 404，需要 OAuth Data API 与批准的 User-Agent；X 只能走官方付费/授权 API 或获批供应商；GitHub Trending 无官方 API，改为 Releases Atom/API + 授权仓库清单，不抓取 Trending 页面；SEC EDGAR 需要声明联系邮箱的 User-Agent，否则 403。
 4. **许可与证据边界必须先于采集**：arXiv 元数据 CC0、全文仅个人/研究用途并鼓励链接原文；媒体/社区默认 `link_only` 或 `excerpt`，不得存储/再分发全文或用于未经许可的模型训练/外发；`link_only` 内容不进入摘要、向量、模型输入与导出正文。
@@ -117,7 +117,7 @@
 
 ## 6. 按任务书四类频道的扩展调研（2026-12-30 第二轮）
 
-### 6.1 人工智能与开发工具（`ai_dev`，34 个来源 / 默认 27）
+### 6.1 人工智能与开发工具（`ai_dev`，34 个来源 / 默认 28）
 
 | 子类 | 新增已验证来源 | 接入 | 说明 |
 | --- | --- | --- | --- |
@@ -143,7 +143,7 @@
 
 实测说明：Nature 的 `nature.rss` 与 `nature-biotech` 使用 RSS 1.0 RDF，已修复解析；`nbt.rss` 会 303 跳转到 `idp.nature.com`（设置/读取 cookie 后返回 200），目录通过 `extraAllowlistHosts` 显式允许该主机并输出到 allowlist 提示，部署方可自行决定是否放行。Fierce Biotech 实测 403、Canary Media/NIH/ESA 旧 feed 404 未纳入。
 
-### 6.3 产品与商业（`product_business`，15 个来源 / 默认 13）
+### 6.3 产品与商业（`product_business`，15 个来源 / 默认 12）
 
 | 子类 | 新增已验证来源 | 接入 |
 | --- | --- | --- |
