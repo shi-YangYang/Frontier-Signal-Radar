@@ -15,6 +15,7 @@ from ..common import (
     idempotent,
     iso,
     optional_text,
+    parse_bool,
     parse_int,
     pick,
     require_text,
@@ -36,7 +37,7 @@ from ..models import (
 from ..policy import can_action, can_read, readable_condition, user_memberships
 from ..security import ApiError, get_current_user
 from ..serializers import pack_dict, source_dict
-from ..services import collect
+from ..services import collect, source_catalog
 
 router = APIRouter()
 PROVIDERS = {"rss", "json_api", "web_diff", "manual"}
@@ -90,6 +91,112 @@ def _can_manage_source(db: DBSession, user, source: Source) -> bool:
 
 def _can_manage_scope_sources(db: DBSession, user, scope_id: str) -> bool:
     return "admin" in (user.roles or []) or can_action(db, user, scope_id, "source:manage")
+
+
+@router.get("/sources/catalog")
+def get_source_catalog(
+    request: Request,
+    channel: Optional[str] = None,
+    q: Optional[str] = None,
+    user=Depends(get_current_user),
+):
+    catalog = source_catalog.load_catalog()
+    all_items = catalog["sources"]
+    channels_meta = catalog.get("channels") or {}
+    counts = {key: {"total": 0, "default": 0} for key in channels_meta}
+    for item in all_items:
+        bucket = counts.setdefault(item.get("channel", "other"), {"total": 0, "default": 0})
+        bucket["total"] += 1
+        if item.get("defaultEnabled"):
+            bucket["default"] += 1
+    channels = [
+        {
+            "key": key,
+            "label": meta.get("label", key) if isinstance(meta, dict) else key,
+            "subcategories": meta.get("subcategories", []) if isinstance(meta, dict) else [],
+            "count": counts.get(key, {}).get("total", 0),
+            "defaultCount": counts.get(key, {}).get("default", 0),
+        }
+        for key, meta in channels_meta.items()
+    ]
+    items = list(all_items)
+    if channel:
+        if channel not in channels_meta:
+            raise validation_error("channel", "未知的来源频道。", "invalid")
+        items = [item for item in items if item.get("channel") == channel]
+    needle = (q or "").strip().lower()
+    if needle:
+        items = [
+            item for item in items
+            if needle in " ".join(str(item.get(k, "")) for k in ("id", "name", "url", "notes", "subcategory", "channel")).lower()
+        ]
+    return wrap({
+        "version": catalog.get("version"),
+        "checkedAt": catalog.get("checkedAt"),
+        "channels": channels,
+        "items": items,
+        "total": len(items),
+        "defaultTotal": sum(1 for item in all_items if item.get("defaultEnabled")),
+        "catalogTotal": len(all_items),
+    }, request)
+
+
+@router.post("/sources/catalog/import")
+def import_source_catalog_endpoint(
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    scope_id = pick(data, "scopeId", "scope_id")
+    if not isinstance(scope_id, str) or not scope_id.strip():
+        raise validation_error("scopeId", "scopeId 不能为空。", "required")
+    scope_id = scope_id.strip()
+    if db.get(Scope, scope_id) is None:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not _can_manage_scope_sources(db, user, scope_id):
+        raise ApiError(403, "FORBIDDEN", "无管理该范围来源的权限。")
+    catalog = source_catalog.load_catalog()
+    valid_channels = set((catalog.get("channels") or {}).keys())
+    channels: list = []
+    single_channel = pick(data, "channel")
+    raw_channels = pick(data, "channels")
+    if isinstance(single_channel, str) and single_channel and single_channel != "all":
+        channels = [single_channel]
+    elif isinstance(raw_channels, list):
+        channels = [str(c) for c in raw_channels if isinstance(c, str) and c]
+    if any(c not in valid_channels for c in channels):
+        raise validation_error("channel", "未知的来源频道。", "invalid")
+    ids = pick(data, "ids")
+    if ids is not None and (not isinstance(ids, list) or any(not isinstance(i, str) or not i.strip() for i in ids)):
+        raise validation_error("ids", "ids 必须是字符串数组。", "type_error")
+    include_web = parse_bool(
+        pick(data, "includeWeb", "include_web") if pick(data, "includeWeb", "include_web") is not None else False,
+        False,
+    )
+
+    def handler():
+        result = source_catalog.import_catalog(
+            db,
+            scope_id=scope_id,
+            include_web=include_web,
+            channels=channels or None,
+            source_ids=ids or None,
+            commit=False,
+        )
+        audit_event(
+            db, request, user, "source.catalog.import", "source_catalog", scope_id,
+            scope_id=scope_id,
+            diff={
+                "imported": result["imported"], "skipped": result["skipped"],
+                "channels": channels, "includeWeb": include_web, "requestedIds": ids or [],
+            },
+        )
+        db.commit()
+        return wrap(result, request), 201
+
+    return idempotent(db, user, request, "source.catalog.import", data, handler)
 
 
 @router.get("/sources")

@@ -102,3 +102,51 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
         assert False, "expected ValueError for missing scope"
     except ValueError:
         pass
+
+
+def test_source_catalog_api_and_import_permissions(backend, admin, employee):
+    catalog = admin.get("/api/v1/sources/catalog")
+    assert catalog.status_code == 200, catalog.text
+    payload = catalog.json()["data"]
+    assert payload["catalogTotal"] == 78 and payload["defaultTotal"] == 69
+    assert len(payload["channels"]) == 4
+    assert {c["key"] for c in payload["channels"]} == {"ai_dev", "hardtech", "product_business", "industry"}
+    assert payload["channels"][0]["count"] >= payload["channels"][0]["defaultCount"]
+
+    hardtech = admin.get("/api/v1/sources/catalog?channel=hardtech")
+    assert hardtech.status_code == 200
+    hard_payload = hardtech.json()["data"]
+    assert hard_payload["total"] == 20
+    assert all(item["channel"] == "hardtech" for item in hard_payload["items"])
+    searched = admin.get("/api/v1/sources/catalog?q=Nature")
+    assert any(item["id"] == "nature" for item in searched.json()["data"]["items"])
+    invalid_channel = admin.get("/api/v1/sources/catalog?channel=unknown")
+    assert invalid_channel.status_code == 422
+
+    denied = employee.post("/api/v1/sources/catalog/import", json={"scopeId": "company", "channel": "hardtech"})
+    assert denied.status_code == 403
+    missing = admin.post("/api/v1/sources/catalog/import", json={"scopeId": "missing-scope", "channel": "hardtech"})
+    assert missing.status_code == 404
+    invalid = admin.post("/api/v1/sources/catalog/import", json={"scopeId": "company", "channel": "unknown"})
+    assert invalid.status_code == 422
+
+    first = admin.post("/api/v1/sources/catalog/import", json={"scopeId": "company", "channel": "hardtech"})
+    assert first.status_code == 201, first.text
+    first_data = first.json()["data"]
+    assert first_data["imported"] == 20 and first_data["skipped"] == 0
+    assert "export.arxiv.org" in first_data["allowlistHosts"]
+    again = admin.post("/api/v1/sources/catalog/import", json={"scopeId": "company", "channel": "hardtech"})
+    assert again.status_code == 201
+    assert again.json()["data"]["imported"] == 0 and again.json()["data"]["skipped"] == 20
+
+    # Explicit optional source import works without includeWeb; non-existent scope/id is ignored safely.
+    single = admin.post(
+        "/api/v1/sources/catalog/import",
+        json={"scopeId": "company", "ids": ["openai-pricing", "does-not-exist"]},
+    )
+    assert single.status_code == 201, single.text
+    assert single.json()["data"]["imported"] == 1
+    listed = admin.get("/api/v1/sources?scopeId=company&limit=100").json()["data"]["items"]
+    assert any(source["url"] == "https://openai.com/api/pricing/" for source in listed)
+    allowed = admin.get("/api/v1/sources/catalog?channel=ai_dev")
+    assert allowed.status_code == 200

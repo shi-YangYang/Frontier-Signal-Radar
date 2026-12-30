@@ -61,6 +61,7 @@ def import_catalog(
     dry_run: bool = False,
     schedule_override: Optional[int] = None,
     rights_override: Optional[str] = None,
+    commit: bool = True,
 ) -> Dict[str, Any]:
     """Idempotently import curated sources into a scope (no network, no fetching)."""
     catalog = load_catalog()
@@ -78,9 +79,10 @@ def import_catalog(
             continue
         if channels and item.get("channel") not in channels:
             continue
-        if not item.get("defaultEnabled", False) and not include_web:
+        explicitly_selected = bool(wanted and item["id"] in wanted)
+        if not item.get("defaultEnabled", False) and not include_web and not explicitly_selected:
             continue
-        if not wanted and item.get("provider") == "web_diff" and not include_web:
+        if not explicitly_selected and item.get("provider") == "web_diff" and not include_web:
             continue
         url = item["url"]
         normalized = canonical_url(url)
@@ -123,10 +125,12 @@ def import_catalog(
                 classification="restricted" if scope.kind == "project" else "internal",
             )
         )
-    if dry_run:
-        db.rollback()
+    if dry_run or not commit:
+        db.flush()
     else:
         db.commit()
+    if dry_run:
+        db.rollback()
     return {
         "scopeId": scope_id,
         "catalogVersion": catalog.get("version"),
