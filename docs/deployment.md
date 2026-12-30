@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（66 项）、前端 typecheck/build、空 SQLite 库 Alembic 升级与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（71 项）、前端 typecheck/build、空 SQLite 库 Alembic 升级与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
 
 ## 1. 前置条件
 
@@ -42,7 +42,7 @@ docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（�
 | `POSTGRES_PASSWORD` | 强口令；同时被 Compose 拼入 `FSR_DATABASE_URL` |
 | `FSR_DEMO_DATA` | `0`（演示数据会写入虚构新闻与公开演示口令） |
 | `FSR_ALLOW_DEFAULT_ADMIN` | `0`；用 `scripts/create_admin.py` 创建首个管理员。即使为 `1`，缺少显式 `FSR_ADMIN_PASSWORD` 时也不会创建或提升默认管理员 |
-| `FSR_ADMIN_EMAIL` / `FSR_ADMIN_PASSWORD` | 仅初始化使用；默认管理员必须显式提供非空 `FSR_ADMIN_PASSWORD`（不会回退演示口令）；口令不要写入仓库；也可留空走 `create_admin.py` 交互输入 |
+| `FSR_ADMIN_EMAIL` / `FSR_ADMIN_PASSWORD` | 默认管理员必须显式提供非空 `FSR_ADMIN_PASSWORD`（不会回退演示口令）；显式密码会创建默认管理员，若默认邮箱已存在则更新其密码/角色/状态（递增 policyVersion）；口令不要写入仓库；也可留空走 `create_admin.py` 交互输入 |
 | `FSR_CORS_ORIGINS` | 实际对外来源（如 `https://radar.example.com`）；同源 Nginx 部署下影响较小 |
 | `FSR_ALLOWED_OUTBOUND_HOSTS` | 仅列入获批抓取的域名，逗号分隔；为空=禁止所有外网采集 |
 | `FSR_HTTP_PORT` / `FSR_HTTPS_PORT` | 按网关与防火墙调整；不要将 8000/3000/5432/6379 暴露公网 |
@@ -83,7 +83,7 @@ docker compose -f infra/docker-compose.yml exec api \
 
 脚本在已存在任何用户时拒绝执行；现有管理员应通过管理后台授权新管理员。管理员默认加入默认组织的基础成员身份，但**不会**自动获得受限正文的读权。
 
-**演示数据（仅测试/演示环境）**：`FSR_DEMO_DATA=1` 才会写入虚构的白桦云/云舟情景与 7 个演示账号：
+**演示数据（仅测试/演示环境）**：`FSR_DEMO_DATA=1` 或运行中心策略 `features.demoData=true`（数据库策略，下次启动/种子时生效）才会写入虚构的白桦云/云舟情景与 7 个演示账号：
 
 ```bash
 docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
@@ -92,7 +92,7 @@ docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
 
 `run_seed()` 在 `FSR_DEMO_DATA` 为真或数据库策略 `features.demoData=true` 时创建演示数据；否则 `scripts/seed_demo.py` 不写演示数据，打印 `demoSeeded: False` 的安全摘要并以 0 退出。演示口令与账号清单见 [`docs/demo.md`](demo.md)。生产环境保持 `FSR_DEMO_DATA=0` 且关闭该策略，不要执行上述命令。
 
-**默认管理员开关**：仅当显式设置非空 `FSR_ADMIN_PASSWORD` 时，`python -m app.seed` 才会创建/提升默认管理员；`FSR_ALLOW_DEFAULT_ADMIN=1` 但未提供密码时会跳过并记录非敏感警告（不会使用 `demo1234!` 等公开演示口令）。生产建议保持关闭并使用上面的显式脚本。
+**默认管理员开关**：仅当显式设置非空 `FSR_ADMIN_PASSWORD` 时，`python -m app.seed` 才会创建/提升默认管理员；若默认邮箱账号已存在，显式密码会更新其密码哈希、补齐 admin 角色并置为 active（递增 policyVersion）；未提供密码时即使 `FSR_ALLOW_DEFAULT_ADMIN=1` 也会跳过并记录非敏感警告（不会使用 `demo1234!` 等公开演示口令）。生产建议保持关闭并使用上面的显式脚本。
 
 **运行时策略（管理后台「系统设置」）**：数据库 `app_settings` 中的策略由 API、worker 与登录流程统一读取，页面显示每项策略的当前有效状态：
 

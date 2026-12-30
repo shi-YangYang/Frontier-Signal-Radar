@@ -18,9 +18,9 @@
 
 ## 当前阶段
 
-- 当前：工程重建与阶段 A–I 基线实施（`spec-001-fsr-platform`）
-- 验收用例 AC-01–AC-57 初始状态：待执行；执行进度与证据见 `docs/acceptance-status.md`
-- 下一阶段：按真实部署反馈扩充适配器、模型提供方与企业集成（待确认）
+- 当前：`spec-001-fsr-platform` 基线重建已完成并通过第三次独立验收（PASS，基线范围）
+- 验收用例 AC-01–AC-57：49 项自动化套件已通过待逐项验收、7 项需环境联调、1 项尚未完成（AC-53）；详见 `docs/acceptance-status.md`
+- 下一阶段：在目标部署环境完成 PostgreSQL/Redis/Celery 实栈、OIDC/LDAP、真实模型与渠道联调及容量/可访问性验收；功能扩展方向待确认
 
 ## 规则
 
