@@ -12,7 +12,7 @@ import { PageHeader, PageStack, SectionHeading } from "@/components/ui/page";
 import { fieldError, patch, post, toApiError, withQuery, type ApiError } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
-import { CHANNEL_KIND_LABELS } from "@/lib/labels";
+import { CHANNEL_KIND_LABELS, channelKindLabel } from "@/lib/labels";
 import { listOf, optionalNumber, optionalText, textList, toRecord, toText, type AnyRecord } from "@/lib/normalize";
 
 const FIELD_OPTIONS = [
@@ -147,6 +147,10 @@ export default function RulesPage() {
   const initialScope = sessionScopeId || scopes[0]?.id || "";
   const listQuery = useApi<unknown>(withQuery("/rules", { scopeId: sessionScopeId || undefined, limit: 50 }));
   const rules = useMemo(() => listOf(listQuery.data), [listQuery.data]);
+  const channelsQuery = useApi<unknown>("/channels");
+  const channelsRoot = useMemo(() => toRecord(channelsQuery.data), [channelsQuery.data]);
+  const availableChannels = useMemo(() => listOf(channelsRoot), [channelsRoot]);
+  const externalDeliveryReady = Boolean(channelsRoot.externalDeliveryEnabled);
   const [form, setForm] = useState(() => createEmptyForm(initialScope));
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingVersion, setEditingVersion] = useState<number | null>(null);
@@ -169,6 +173,37 @@ export default function RulesPage() {
   };
   const scopeOptions = scopes.map((scope) => ({ value: scope.id, label: scope.name }));
   const effectiveScope = form.scopeId || initialScope;
+  const channelsForKind = useMemo(() => {
+    const matching = availableChannels.filter((channel) => toText(channel.kind) === form.channelKind);
+    const options = matching.map((channel) => ({
+      value: toText(channel.id),
+      label: `${toText(channel.name, "未命名渠道")}（${toText(channel.scopeId ?? channel.scope_id, "—")}）`,
+    }));
+    const selected = form.channelId.trim();
+    if (!selected || options.some((option) => option.value === selected)) return options;
+    return [{ value: selected, label: `当前渠道 ${selected}（可能已停用或不再可用）` }, ...options];
+  }, [availableChannels, form.channelId, form.channelKind]);
+  const channelOptions = useMemo(
+    () =>
+      form.channelKind === "in_app"
+        ? [{ value: "", label: "默认：按规则范围自动选择站内渠道" }, ...channelsForKind]
+        : channelsForKind.length > 0
+          ? [{ value: "", label: `请选择${channelKindLabel(form.channelKind)}渠道` }, ...channelsForKind]
+          : [{ value: "", label: "暂无可用渠道" }],
+    [channelsForKind, form.channelKind],
+  );
+  const channelHint =
+    form.channelKind === "in_app"
+      ? "留空时由后端按规则范围选择已有站内渠道；没有时会自动创建。"
+      : channelsQuery.loading && !channelsQuery.data
+        ? "正在读取可用渠道…"
+        : channelsQuery.error && !channelsQuery.data
+          ? "渠道列表读取失败，请刷新页面或联系管理员。"
+          : !externalDeliveryReady
+            ? "外部投递总开关未开启，当前无法保存外部渠道规则。"
+            : channelsForKind.length === 0
+              ? "暂无已审批并启用的该类渠道，请联系管理员在系统设置中审批并启用。"
+              : "仅显示已审批、已启用且你有权访问的渠道。";
 
   const composeRulePayload = () => {
     const result = buildPredicate(form.matchMode, form.conditions, form.excludeKeywords);
@@ -178,7 +213,7 @@ export default function RulesPage() {
     const limitValue = Number(form.dailyLimit);
     if (!Number.isInteger(limitValue) || limitValue < 0 || limitValue > 1000) return { error: "每日限额需为 0–1000 的整数" };
     if (!/^\d{2}:\d{2}$/.test(form.quietFrom) || !/^\d{2}:\d{2}$/.test(form.quietTo)) return { error: "静默时段格式应为 HH:MM" };
-    if (form.channelKind !== "in_app" && !form.channelId.trim()) return { error: "外部渠道需要填写已审批的渠道 ID" };
+    if (form.channelKind !== "in_app" && !form.channelId.trim()) return { error: "请选择已审批并启用的外部渠道" };
     const destination = { kind: form.channelKind, ...(form.channelId.trim() ? { channelId: form.channelId.trim() } : {}) };
     return {
       payload: {
@@ -195,6 +230,7 @@ export default function RulesPage() {
   };
 
   const openCreate = () => {
+    if (typeof channelsQuery.refresh === "function") channelsQuery.refresh();
     setForm(createEmptyForm(initialScope));
     setEditingId(null);
     setEditingVersion(null);
@@ -410,8 +446,8 @@ export default function RulesPage() {
 
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <FormField label="排除词（逗号或换行分隔）" htmlFor="rule-exclude"><Textarea id="rule-exclude" rows={2} value={form.excludeKeywords} onChange={(event) => updateForm({ excludeKeywords: event.target.value })} placeholder="招聘, 广告" disabled={saving} /></FormField>
-                <FieldSelect label="通知渠道" value={form.channelKind} onValueChange={(value) => updateForm({ channelKind: value })} options={CHANNEL_OPTIONS} disabled={saving} />
-                <FormField label={form.channelKind === "in_app" ? "渠道 ID（可选）" : "已审批渠道 ID"} htmlFor="rule-channel-id"><Input id="rule-channel-id" value={form.channelId} onChange={(value) => updateForm({ channelId: value })} placeholder={form.channelKind === "in_app" ? "默认使用范围站内通知" : "管理员审批后的渠道 ID"} disabled={saving} /></FormField>
+                <FieldSelect label="通知渠道" value={form.channelKind} onValueChange={(value) => updateForm({ channelKind: value, channelId: "" })} options={CHANNEL_OPTIONS} disabled={saving} />
+                <FieldSelect label={form.channelKind === "in_app" ? "站内渠道（可选）" : "已审批渠道"} value={form.channelId} onValueChange={(value) => updateForm({ channelId: value })} options={channelOptions} hint={channelHint} disabled={saving} />
                 <FieldSelect label="时区" value={form.timezone} onValueChange={(value) => updateForm({ timezone: value })} options={TZ_OPTIONS} disabled={saving} />
                 <FormField label="每日即时限额" htmlFor="rule-limit" hint="超出限额进入摘要；0 表示不即时发送"><Input id="rule-limit" type="number" value={form.dailyLimit} onChange={(value) => updateForm({ dailyLimit: value })} disabled={saving} /></FormField>
                 <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5 sm:col-span-2">
@@ -425,8 +461,14 @@ export default function RulesPage() {
                 </div>
               </div>
 
+              {form.channelKind !== "in_app" && channelsQuery.data && !externalDeliveryReady ? (
+                <InlineAlert variant="warning" title="外部投递总开关未开启">
+                  当前部署配置或运行时策略未开启外部投递，保存外部渠道规则会被后端拒绝；可先改用站内通知，待管理员开启后再编辑规则。
+                </InlineAlert>
+              ) : null}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs leading-5 text-muted-foreground">外部渠道需先由管理员完成审批并开启；否则请使用站内通知。</p>
+                <p className="text-xs leading-5 text-muted-foreground">外部渠道需先由管理员完成审批并开启，且同时开启环境变量与运行时外部投递策略；否则请使用站内通知。</p>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" size="sm" type="button" onClick={() => { setFormOpen(false); setFormError(null); }} disabled={saving}>取消</Button>
                   <Button variant="secondary" size="sm" type="button" onClick={() => void previewCurrent()} disabled={previewing || saving}><Play className="size-3.5" aria-hidden="true" />{previewing ? "正在预演…" : "预演近 7 天"}</Button>
