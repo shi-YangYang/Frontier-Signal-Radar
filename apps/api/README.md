@@ -37,10 +37,11 @@ FSR_DEMO_DATA=1 .venv/bin/uvicorn app.main:app --app-dir apps/api --port 8000 --
 - `FSR_DATABASE_URL`：默认 `sqlite:///./data/fsr.sqlite3`，生产为 PostgreSQL URL。
 - `FSR_REDIS_URL`：未配置时仅使用数据库任务账本，`/ready` 与 `/ops/health` 明确标注降级。
 - `FSR_DEMO_DATA`、`FSR_AUTO_CREATE`、`FSR_ALLOW_DEFAULT_ADMIN`、`FSR_ADMIN_EMAIL`、`FSR_ADMIN_PASSWORD`。`FSR_ADMIN_PASSWORD` 必须显式提供；仅 `FSR_ALLOW_DEFAULT_ADMIN=1` 不会创建管理员。
-- `FSR_OIDC_ENABLED/FSR_OIDC_ISSUER/FSR_OIDC_CLIENT_ID`：未配置时 `/auth/oidc/start` 返回 503；配置后当前基线返回 501 接入说明。
+- `FSR_OIDC_ENABLED/FSR_OIDC_ISSUER/FSR_OIDC_CLIENT_ID/FSR_OIDC_CLIENT_SECRET`：真实 OIDC 授权码 + PKCE 登录；未配置时 `/auth/oidc/start` 返回 503 `OIDC_DISABLED`，启用但缺少必要配置返回 `OIDC_NOT_CONFIGURED`。可选 `FSR_OIDC_SCOPES`、`FSR_OIDC_REDIRECT_URI`、`FSR_OIDC_ALLOWED_DOMAINS`、`FSR_OIDC_AUTO_PROVISION`、`FSR_OIDC_ADMIN_ROLE`、`FSR_OIDC_REQUIRE_EMAIL_VERIFIED`、`FSR_OIDC_HTTP_TIMEOUT_SECONDS` 及显式 `FSR_OIDC_*_ENDPOINT/FSR_OIDC_JWKS_URI` 覆盖；真实 IdP 仍需环境联调。
 - `FSR_DIRECTORY_ENABLED`：未配置时 `/directory/sync` 返回 503，配置后返回 501 接口占位。
 - `FSR_MODEL_PROVIDER/FSR_MODEL_BASE_URL/FSR_MODEL_NAME/FSR_MODEL_ENABLED/FSR_MODEL_API_KEY_REF`：真实 OpenAI 兼容网关（支持 `opencode-go` 与 `openai-compatible`）；凭据用 `env:NAME`/`dsh:NAME`（本地）/`file:/path` 引用，禁止明文；未启用、失败或引文/数字校验失败时明确降级 `offline-rules` 并标 `degraded`。`scripts/check_model.py --live` 可验证连通性，详见 `docs/model-integration.md`。消息源目录与实测见 `docs/source-research.md`。
-- `FSR_EXTERNAL_DELIVERY_ENABLED`、`FSR_ALLOWED_OUTBOUND_HOSTS`、`FSR_STORAGE_DIR`。
+- `FSR_EXTERNAL_DELIVERY_ENABLED`、`FSR_ALLOWED_OUTBOUND_HOSTS`、`FSR_STORAGE_DIR`：外部渠道支持飞书/企业微信/钉钉（加签）/Bark/通用 Webhook/SMTP 邮件，需渠道审批+启用、环境变量与运行时策略同时开启、目标在白名单内，配置地址与密钥使用 `env:`/`dsh:`/`file:` 引用。未配置时明确失败并写回执，不伪造发送成功；`unknown` 状态不会自动重试。
+- PDF 导出：`POST /exports` 支持 `markdown/csv/html/pdf`；PDF 由 Playwright Chromium 渲染，本地需先执行 `.venv/bin/python -m playwright install chromium`（API Docker 镜像已安装）。
 
 审计日志不会写入密码、会话令牌、CSV 内容、报告正文或完整 Webhook；`GET /audit` 读取时再次脱敏。
 
@@ -55,7 +56,7 @@ rm -f /tmp/fsr-migration.sqlite3
 FSR_DATABASE_URL=sqlite:////tmp/fsr-migration.sqlite3 .venv/bin/alembic -c apps/api/alembic.ini upgrade head
 ```
 
-集成测试（`tests/api/`）使用每个用例独立的临时 SQLite 与 `TestClient`，不访问外网；覆盖登录/CSRF、跨团队与管理员的受限内容隔离、停用用户、来源试取/补采、证据许可、趋势口径、问答引用与拒答、规则预演/去重/静默摘要、任务乐观锁、报告审阅/发布/更正/导出、审计脱敏、运营指标、备份演练与空库迁移等关键路径。当前共 80 个用例。
+集成测试（`tests/api/`）使用每个用例独立的临时 SQLite 与 `TestClient`，不访问外网；覆盖登录/CSRF、OIDC 授权码 + PKCE 与 JWKS 校验、跨团队与管理员的受限内容隔离、停用用户、来源试取/补采与目录导入、证据许可、趋势口径、问答引用与拒答、模型化事件分析与影响生成（含降级/预算/注入防护）、规则预演/去重/静默摘要、外部渠道审批与真实适配器/worker 投递流、任务乐观锁、报告模板/计划/审阅/导出（HTML/PDF）、审计脱敏、运维投递与指标接口、备份演练与空库迁移等关键路径。当前共 171 个用例（20 个测试模块）。
 
 ## 响应与约定
 
@@ -80,14 +81,15 @@ apps/api/app/
 ├── serializers.py     API 输出序列化与敏感字段遮蔽
 ├── seed.py            默认组织/管理员/演示数据
 ├── models.py          SQLAlchemy 模型
-├── routers/           auth/sources/events/search_personal/research/profiles_answers/rules_inbox/collaboration/reports/governance/submissions
-└── services/          scoring/rules_engine/search/ai/collect/delivery
+├── routers/           auth/sources/events/search_personal/research/profiles_answers/rules_inbox/collaboration/reports/governance/submissions/ops_extra
+└── services/          scoring/rules_engine/search/ai/ai_enrichment/collect/delivery/channel_adapters/oidc/runtime_policy/source_catalog
 ```
 
 ## 已实现的降级与边界
 
-- OIDC、LDAP/目录同步、真实付费模型网关、真实外部渠道、完整 PostgreSQL `pg_dump`/恢复均未在本基线中联网执行；对应接口返回明确 503/501/403 或离线规则/模拟回执。
+- OIDC、真实外部渠道与真实模型网关已实现并用本地 mock/凭据实测，但未在 CI/离线测试中访问真实 IdP、渠道或收费模型；对应测试通过 monkeypatch 验证，未配置时接口返回明确 503/403 或离线规则/模拟回执。LDAP/目录同步未配置返回 503、已配置仍为 501 占位；完整 PostgreSQL `pg_dump`/恢复未在本基线中联网执行。
 - 本地搜索使用服务端分词扫描与过滤，不依赖 pgvector；`/ready` 与趋势响应标注向量/Redis/模型降级。
 - 备份创建的是带 checksum 与表计数清单的本地文件；恢复演练只做非破坏性清单/完整性检查，不覆盖生产数据，也不声称实际 RPO/RTO。
-- 规则评估与 worker 复用 `app.services.delivery`（`build_event_documents` + `evaluate_rule_for_events`）；本地评估器不发送外部渠道。相同事件修订按收件人/渠道去重，静默与超限合并为摘要并在到期时重新鉴权。
+- 规则评估与 worker 复用 `app.services.delivery`（`build_event_documents` + `evaluate_rule_for_events`）；评估器自身不发网络请求：对已审批、启用且外部总开关开启的外部目标创建 `pending`（静默/限额时 `scheduled`）Delivery，由 `workers/jobs.py::deliver_pending` 通过 `channel_adapters` 发送并回写状态；不满足条件的目标计入 `externalSkipped`。相同事件修订按收件人/渠道去重，静默与超限合并为摘要并在到期时重新鉴权。
+- 运维只读接口 `/ops/deliveries`、`/ops/metrics`、`/ops/metrics/prometheus` 仅 `admin`/`auditor` 可访问，错误信息递归脱敏；事件分析接口 `POST /events/{id}/analysis` 与 `POST /events/{id}/impacts/generate` 在模型不可用/预算暂停/校验失败时明确降级并记录 `AnalysisRun`，不自动修改或发布事件。
 - 本机 Python 3.9 若链接 LibreSSL 不提供 `hashlib.scrypt`，会自动使用带版本前缀的 PBKDF2-SHA256 回退；标准环境优先使用 scrypt。

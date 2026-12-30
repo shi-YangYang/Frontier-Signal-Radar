@@ -1,6 +1,6 @@
 # 真实模型网关接入与验证
 
-> 更新：2026-12-30。真实模型已接入并通过当前环境凭据实测；密钥只以“引用”形式配置，不进入仓库、日志、审计或 API 响应。
+> 更新：2026-12-31。真实模型已接入并通过当前环境凭据实测；模型化事件分析建议与影响生成、校验/修复/降级与 `AnalysisRun` 已实现并测试；密钥只以“引用”形式配置，不进入仓库、日志、审计或 API 响应。
 
 ## 1. 已接入的运行方式
 
@@ -50,9 +50,16 @@ FSR_MODEL_OUTPUT_PRICE_PER_1K=0
 5. **降级与审计**：任何网络超时/429/5xx/401/403/格式/校验失败都会返回可读的离线证据摘要（`degraded=true` + 原因），并在 `AnalysisRun` 记录 `status=degraded`、`validation.fallback=true`；不会写入模型返回的非法结论，不记录密钥/完整 prompt/用户私有材料正文到审计。
 6. **引用存储**：每条 `Citation` 绑定证据 ID、证据版本、定位与片段；`Answer.model` 记录实际模型名，`basis` 绑定事件与修订版本；后续证据失效/撤权时按既有规则重新鉴权。
 
-## 4. 验证结果（2026-12-30）
+### 3.1 事件分析建议与影响生成
 
-- 单元/集成测试（mock 网关）：`tests/api/test_model_and_sources.py` 覆盖凭据解析（env/dsh/file）、成功生成与引文、`opencode-go` 会话头与一次修复重试、非法证据降级、数字不一致拒绝、HF/HN JSON 适配、来源目录幂等导入。
+- `POST /api/v1/events/{id}/analysis`（body 可选 `{"language":"zh-CN"}`）：基于当前用户可读、非 `link_only` 的证据生成符合 `packages/contracts/analysis.schema.json` 的 `headline/summary/facts/impacts/unresolved` 提案，响应含 `eventId/eventRevision/language/model/degraded/degradedReason/analysisRunId`；**只返回建议，不自动修改事件或发布**。
+- `POST /api/v1/events/{id}/impacts/generate`（兼容别名 `/impacts`）：当真实模型启用且画像 active/未过期时，按画像依赖与事件证据生成条件化影响 `{hypothesis, condition, check, evidenceIds}`；`evidenceIds` 必须来自本次可读非 `link_only` 候选集，金额/日期等关键数字必须能在对应证据中找到；非法 JSON/字段缺失/坏引用/数字不符最多一次修复重试，仍失败则降级到离线规则并在响应中明确 `degraded/degradedReason`。
+- 成功调用以实际模型名写入 Impact（`generated_by="model"`, `analysis_version="v2"`），每次请求写 `AnalysisRun`（任务类型、模型、tokens、cost、latency、`validation.externalModelUsed/repaired/fallback` 等，不记录密钥或完整 prompt）；预算暂停按现有约定返回 503 `MODEL_BUDGET_EXHAUSTED`，画像过期返回 409，受限事件对无权限用户统一 404 且不会把受限证据发给模型。
+- 证据文本中的指令被当作不可信资料处理；模型网关无工具调用/发信/扩权能力，测试以含注入 payload 的证据验证输出仍经过结构与引用校验。
+
+## 4. 验证结果（2026-12-30 首次实测；2026-12-31 补充模型增强测试）
+
+- 单元/集成测试（mock 网关）：`tests/api/test_model_gateway.py` 覆盖凭据解析（env/dsh/file）、成功生成与引文、`opencode-go` 会话头与一次修复重试、非法证据降级、数字不一致拒绝；`tests/api/test_ai_enrichment.py`（16 项）覆盖事件分析建议、模型化影响生成、证据/数字校验、修复重试、降级、预算/画像过期/越权与提示注入资料化；来源适配与目录另由 `test_source_catalog.py` 等覆盖。
 - 真实连通性：`.venv/bin/python scripts/check_model.py --live`
   - 有效配置：`provider=opencode-go`, `model=deepseek-v4.1-flash`, `source=environment`, `apiKeyRef=dsh:OPENCODE_GO_API_KEY`；
   - 实测返回：`ok=true`，`model=deepseek-v4.1-flash`，延迟约 3.5s，usage 记录 `prompt_tokens=33, completion_tokens=14, cost_usd≈0.000013`，内容 “OK”。

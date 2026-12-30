@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（80 项）、前端 typecheck/build、空 SQLite 库 Alembic 升级与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（171 项，20 个测试模块）、前端 typecheck/build、空 SQLite 库 Alembic 升级、真实 PDF 渲染与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
 
 ## 1. 前置条件
 
@@ -44,12 +44,12 @@ docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（�
 | `FSR_ALLOW_DEFAULT_ADMIN` | `0`；用 `scripts/create_admin.py` 创建首个管理员。即使为 `1`，缺少显式 `FSR_ADMIN_PASSWORD` 时也不会创建或提升默认管理员 |
 | `FSR_ADMIN_EMAIL` / `FSR_ADMIN_PASSWORD` | 默认管理员必须显式提供非空 `FSR_ADMIN_PASSWORD`（不会回退演示口令）；显式密码会创建默认管理员，若默认邮箱已存在则更新其密码/角色/状态（递增 policyVersion）；口令不要写入仓库；也可留空走 `create_admin.py` 交互输入 |
 | `FSR_CORS_ORIGINS` | 实际对外来源（如 `https://radar.example.com`）；同源 Nginx 部署下影响较小 |
-| `FSR_ALLOWED_OUTBOUND_HOSTS` | 仅列入获批抓取的域名，逗号分隔；为空=禁止所有外网采集 |
+| `FSR_ALLOWED_OUTBOUND_HOSTS` | 仅列入获批的采集、模型网关、外部渠道与 SMTP 目标域名，逗号分隔；为空=禁止所有外部网络访问（OIDC 的 IdP 端点由管理员显式配置） |
 | `FSR_HTTP_PORT` / `FSR_HTTPS_PORT` | 按网关与防火墙调整；不要将 8000/3000/5432/6379 暴露公网 |
 | `FSR_AUTH_LOCAL_ENABLED` | 至少保留一种可用登录方式；关闭后 `/api/v1/auth/providers` 返回 `local=false`，`/api/v1/auth/login` 返回 403 `LOCAL_LOGIN_DISABLED`；关闭前必须确认 OIDC 已可用 |
-| `FSR_OIDC_*` | 仅在真实 IdP 联调通过后启用；当前基线未包含完整 OIDC 回调验证 |
-| `FSR_MODEL_*` | 未配置真实网关适配器前保持 `FSR_MODEL_ENABLED=false`（离线规则抽取） |
-| `FSR_EXTERNAL_DELIVERY_ENABLED` | 保持 `false`；与运行时策略 `outbound.externalDeliveryEnabled` 为 AND 关系，任一项为 false 均不外部发送/测试；仓库不含真实外部渠道发送适配器 |
+| `FSR_OIDC_*` | 默认关闭；启用需 `FSR_OIDC_ENABLED=true` 且 issuer、client_id、client_secret 齐全；配置 `FSR_OIDC_REDIRECT_URI`（默认按请求来源拼 `/api/v1/auth/oidc/callback`）、允许邮箱域名、管理员角色名与 `email_verified` 策略；**须先在真实 IdP 联调后再启用**，并保留本地管理员兜底 |
+| `FSR_MODEL_*` | 未配置或保持 `FSR_MODEL_ENABLED=false` 时使用离线规则抽取；启用真实 OpenAI 兼容网关须配置 provider、base_url、model、凭据引用（`env:`/`dsh:`/`file:`），并把网关域名加入出站白名单 |
+| `FSR_EXTERNAL_DELIVERY_ENABLED` | 默认 `false`；与运行时策略 `outbound.externalDeliveryEnabled` 为 AND 关系，任一项为 false 均不外部发送/测试；发送还要求渠道已审批、已启用、目标在出站白名单且凭据引用可解析。适配器已覆盖飞书/企业微信/钉钉/Bark/通用 Webhook/SMTP 邮件，生产开启前须用测试渠道验证真实凭据与回执 |
 
 同时建议：宿主机防火墙仅开放网关端口；`infra/.env` 不进入版本控制（已在 `.gitignore`）；定期轮换数据库口令与 `FSR_SECRET_KEY`（会话令牌按当前密钥做 HMAC-SHA256 校验，轮换会使现有会话失效，需用户重新登录）。
 
@@ -100,7 +100,7 @@ docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
 | --- | --- |
 | `retention.postDays/auditDays/exportDays` | 数据库策略优先；未配置字段回退 `FSR_RETENTION_POST_DAYS`/`FSR_RETENTION_AUDIT_DAYS`/`FSR_RETENTION_EXPORT_DAYS`，再回退 `FSR_RETENTION_DAYS` 与默认值。下一次 `maintenance` 生效；仅清理未被证据链、报告引用、任务/影响结论、答案引文或监控观测引用的过期原文，以及过期审计与导出记录；`retention.hold` 仍可整体暂停。 |
 | `model_budget.dailyBudgetUsd` | 数据库策略优先；未配置时回退 `FSR_MODEL_DAILY_BUDGET_USD`。下一次预算检查生效，80% 警告/100% 暂停非必要分析行为不变。 |
-| `outbound.externalDeliveryEnabled` | 与 `FSR_EXTERNAL_DELIVERY_ENABLED` 为 AND 门；仅当两者均开启且渠道已启用、已审批、有读权时才允许外部测试/投递。无真实适配器时返回/记录未配置失败，不伪造成功；渠道测试与 worker 下一次执行生效。 |
+| `outbound.externalDeliveryEnabled` | 与 `FSR_EXTERNAL_DELIVERY_ENABLED` 为 AND 门；仅当两者均开启且渠道已启用、已审批、有读权、目标在白名单且凭据引用可解析时才允许外部测试/投递。真实适配器支持飞书/企微/钉钉/Bark/通用 Webhook/SMTP；未配置或凭据缺失明确失败并写回执，不伪造成功；渠道测试与 worker 下一次执行生效。 |
 | `security.sessionCookieSecureInProduction` | 仅当 `FSR_ENV=production` 且策略为 true 时生效；下一次登录及清除 Cookie 时使用。 |
 | `features.demoData` | 与 `FSR_DEMO_DATA` 为 OR 关系；下一次执行种子或 API 启动时生效，不会在保存策略时立即创建或删除演示数据。 |
 
@@ -110,10 +110,10 @@ docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
 
 | 能力 | 当前基线 | 接入要求 |
 | --- | --- | --- |
-| OIDC / SSO | 配置项与界面入口约定已留出；未配置时登录页不显示入口、接口返回不可用 | 需对接真实 IdP，验证回调、租户/离职成员拒绝与审计脱敏（AC-05）；**需环境联调** |
+| OIDC / SSO | 已实现授权码 + PKCE 登录闭环：discovery/端点覆盖、state/nonce 防重放、JWKS 验签（RS256/ES256）、iss/aud/sub/email_verified 校验、邮箱域名限制、自动开通/已验证邮箱绑定、角色映射与禁用用户拒绝，审计脱敏；未配置时登录页不显示入口且接口明确返回不可用 | 需对接真实 IdP，验证回调地址、租户/离职成员拒绝与审计脱敏（AC-05）；**需环境联调** |
 | LDAP / 企业目录同步 | **尚未实现**，界面明确不可用 | 需企业目录与同步策略后另立实现 |
-| 外部模型网关 | 默认关闭；开启后离线抽取仍使用 `offline-rules`，`AnalysisRun.validation.externalModelUsed=false`；无真实外部调用代码 | 需实现提供方适配器、出站白名单、预算与评测集（AC-53）；**需环境联调** |
-| 外部通知渠道（飞书/企业微信/钉钉/邮件等） | 无真实发送适配器；未批准/未启用/未实现时 Delivery 记 `failed` 与回执，不伪造成功 | 需渠道凭据引用、审批开关与发送/回执适配器；**需环境联调**（AC-42） |
+| 外部模型网关 | 默认关闭；已实现 OpenAI 兼容网关（`opencode-go`/`openai-compatible`）、凭据引用、预算控制、失败降级 `offline-rules`，并已用凭据引用实测问答、模型化事件分析与影响生成 | 生产启用前按实际提供方验证连通性、预算与模型评测/切换流程（AC-53）；**需环境联调** |
+| 外部通知渠道（飞书/企业微信/钉钉/Bark/通用 Webhook/SMTP 邮件） | 已实现真实适配器与重试/unknown 状态机；必须同时满足渠道审批、启用、外部投递总开关与运行时策略、出站白名单；地址与密钥用引用，响应/回执/审计不泄漏秘密，不伪造成功 | 需真实渠道凭据、真实断网/回执演练与生产网络验证；**需环境联调**（AC-42） |
 | 真实采集源 | 仅 `FSR_ALLOWED_OUTBOUND_HOSTS` 白名单内的公网地址可抓取；默认空=全部失败并累计健康失败 | 部署方按许可与授权配置来源与白名单 |
 
 ## 8. 备份与恢复
@@ -174,6 +174,7 @@ python3 -m venv .venv
 
 npm ci --prefix apps/web
 npm --prefix apps/web run dev                                    # http://127.0.0.1:3000
+.venv/bin/python -m playwright install chromium                  # PDF 导出所需浏览器（API 镜像已内置）
 ```
 
 - 或一键：`bash scripts/dev-up.sh`（使用 `.venv`、SQLite 默认 `./data/fsr.sqlite3`，同时启动 API 与 Web；`FSR_API_BASE_URL` 默认指向本地 API）。
@@ -185,7 +186,8 @@ npm --prefix apps/web run dev                                    # http://127.0.
 
 - 实际 `docker compose build` / 整套 `up`、PostgreSQL 迁移与 pgvector 镜像拉取、Redis/Celery worker/beat 真实链路。
 - Nginx 容器内配置加载与 TLS（`infra/nginx-tls.conf.example` 未实际加载测试）。
-- OIDC/LDAP、真实模型网关与预算计费、外部通知渠道、真实公网来源采集（受白名单与授权约束）。
+- OIDC 真实 IdP 联调、LDAP/企业目录同步、真实通知渠道凭据与断网回执演练、真实公网来源采集（受白名单与授权约束）。
+- 真实模型网关已用当前环境凭据完成本地连通与问答实测；生产提供方的预算计费口径与 AC-53 模型评测切换仍需验证。
 - 代理头信任范围：当前 `uvicorn --proxy-headers` 信任所有来源（仅因 API 端口不对外暴露）；若改变网络拓扑需通过 `FSR_FORWARDED_ALLOW_IPS` 限制为实际反向代理地址。生产 HTTPS 下会话 Cookie 按策略带 `Secure`，仍须确认网关传递 `X-Forwarded-Proto`。
 - 容量指标（50 并发、50 万资讯）、备份自动化与实测 RPO/RTO、故障演练（AC-54～57）。
 - 详见 [`docs/acceptance-status.md`](acceptance-status.md)。

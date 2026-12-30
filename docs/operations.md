@@ -15,7 +15,7 @@
 | 报告 | 定时计划延迟、未审批草稿积压 | `report_schedules.next_run_at/last_run_at`、`reports.status` | 到期 > 30 分钟未生成或连续 2 个周期失败 | 查 `beat`/`worker` 与基础报告是否存在 |
 | Web | 页面可用性、静态资源失败 | Nginx 访问日志、浏览器监控 | 首页 5xx 或登录不可用 > 2 分钟 | 查 `web` 日志与 `FSR_API_BASE_URL` |
 
-> 当前无内置 Prometheus 导出端点；以上为数据库/日志可核对的指标口径。接入外部监控时需要按此口径补采集器，不在本基线自动创建监控资源。
+> 内置只读运维接口（仅 `admin`/`auditor`）：`GET /api/v1/ops/metrics`（JSON 摘要）、`GET /api/v1/ops/metrics/prometheus`（Prometheus 文本，含 `fsr_events_total`、`fsr_deliveries`、`fsr_jobs`、`fsr_model_tokens_today`、`fsr_budget_paused`、`fsr_queue_degraded`、`fsr_sources_error` 等指标）与 `GET /api/v1/ops/deliveries?state=failed,dead,unknown&limit=50`（脱敏后的失败/待重试投递列表，默认过滤 `failed/retry_wait/dead/unknown`）。运行中心页面已展示指标摘要与投递重试面板；外部监控平台可按上述端点抓取，不在本基线自动创建监控资源。
 
 ## 2. 日志与 traceId
 
@@ -66,7 +66,7 @@
 | 用量 ≥ 80% | 告警（`ai.budget_status().warning=true`） | 通知负责人，核查调用量与任务必要性；准备暂停非必要分析 |
 | 用量 ≥ 100% | `paused=true`：`analyze_event` 记录 `skipped`，不产生新的模型分析；关键词搜索、阅读、人工报告、规则预演继续可用 | 确认费用与预算调整；必要时关闭 `FSR_MODEL_ENABLED` 或维持离线模式；不要删除成本记录来“绕过”预算 |
 | 外部模型不可用/未配置 | 自动使用离线规则抽取，`AnalysisRun.validation.externalModelUsed=false`；界面明确提示智能分析不可用/降级，不伪造成功 | 无需处置；恢复后仅人工触发重算，不自动切换提供方 |
-| 外部渠道不可用 | 投递 `failed` + 回执，站内通知照常 | 检查渠道凭据/审批开关；当前基线无真实发送适配器，保持关闭 |
+| 外部渠道不可用 | 投递 `failed`/`dead` + 回执，站内通知照常；结果不确定记 `unknown` 且不自动重试 | 在运行中心核对 `ops/deliveries` 的脱敏错误与回执，检查渠道是否已审批/启用、外部投递总开关（环境变量与运行时策略 AND）、出站白名单、凭据引用及目标地址；修复后仅对明确失败项人工重试，`unknown` 必须先核对提供方回执；必要时关闭渠道或外部投递开关止损 |
 
 ## 6. 故障降级与恢复
 
@@ -74,7 +74,7 @@
 | --- | --- | --- |
 | **模型/网关** | 仅智能分析受影响 | 保持离线规则；确认无外部出站；预算与降级提示可见；恢复后按需重跑 `analyze_event` |
 | **搜索/向量** | 语义检索不可用 | 自动退化为 `search_chunks` 分词全文检索；核对索引/数据库连通；不承诺向量能力（当前基线未启用向量列） |
-| **投递/渠道** | 外部通知无法发送 | 站内 `inbox_items` 继续；外部 Delivery 保持 `failed`，修好后由管理员针对失败项人工重放（`unknown` 禁止自动重试）；检查审计与回执 |
+| **投递/渠道** | 外部通知无法发送 | 站内 `inbox_items` 继续；外部 Delivery 按结果进入 `failed`/`dead`/`retry_wait`/`unknown`，修好后由管理员针对失败项人工重试（`unknown` 禁止自动重试）；检查审计、回执与 `/api/v1/ops/deliveries`；先在渠道测试接口验证凭据与连通性 |
 | **身份/SSO** | OIDC 或目录不可用，或本地账号被误关 | 保留 `FSR_AUTH_LOCAL_ENABLED=true` 和至少一个有效本地管理员；查看认证日志（不含令牌）；**不要**在根因未明时开启默认管理员或关闭权限校验；恢复后撤销异常会话并递增 `policy_version` |
 | **数据库** | API/worker 写入失败 | 检查 Postgres 健康与磁盘/连接数；API 就绪失败不切流；必要时进入维护页（由网关返回 503），按第 4 节恢复备份；恢复后检查任务账本与幂等键，避免重复投递 |
 | **Redis/队列** | 异步任务暂停，API 同步能力保留 | 重启 Redis/Celery；DB 中 `pending/scheduled/retry_wait` 与 `PollRun` 状态保留，beat 重新驱动；确认无重复投递（唯一键与收件箱去重） |

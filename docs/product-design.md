@@ -17,7 +17,7 @@
 
 - **信息分类**：`ai_dev` 人工智能与开发工具、`hardtech` 硬科技与前沿科学、`product_business` 产品与商业、`industry` 我的行业（可编辑）。
 - **核心对象**：来源分组（Source Pack）负责组织来源；专题（Topic）组织研究问题与事件；订阅规则（Rule）决定何时通知谁；原始资讯（Post）/事件（Event）/影响分析（Impact）各自有版本与权限。三者不互相替代。
-- **当前基线**：F01–F15 基础链路、25 个页面路由与 80 项 API 测试已落地；真实模型问答、78 个来源目录与实时爬取脚本已接入；外部 OIDC/LDAP、外部通知适配器、完整 Compose/PostgreSQL/Redis 实栈、容量与 AC-53 模型评测尚未完成或需环境联调。
+- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 171 项 API 测试（20 个测试模块）已落地；真实模型问答/事件分析/影响生成、78 个来源目录与实时爬取脚本、六类外部通知适配器、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录均已实现；真实 IdP、真实渠道凭据、LDAP/目录同步、完整 Compose/PostgreSQL/Redis 实栈、容量与 AC-53 模型评测仍需环境联调或尚未完成。
 
 ## 1. 产品定位与体验目标
 
@@ -133,7 +133,7 @@
 | 用户/角色/策略/渠道/模型/备份 | — | — | 团队内成员管理 | ✓ | 只读审计/运行中心 |
 | 导出/下载 | 按受众范围 | 按受众范围 | 按受众范围 | 不绕过范围 | 审计导出记录元数据 |
 
-> 当前实现：本地账号/会话/CSRF、scope/classification、Grant/ObjectACL、policyVersion、管理员/审计边界与审核目标重鉴权已由测试覆盖；OIDC/LDAP 对接待环境联调。
+> 当前实现：本地账号/会话/CSRF、scope/classification、Grant/ObjectACL、policyVersion、管理员/审计边界与审核目标重鉴权已由测试覆盖；OIDC 授权码 + PKCE 登录闭环、JWKS/issuer/audience/nonce/email_verified 校验、邮箱绑定与自动开通已实现并测试；真实 IdP 与 LDAP/目录同步仍待环境联调。
 
 ## 4. 页面与板块详细设计
 
@@ -204,7 +204,7 @@
 - **状态**：无结果与语法错误区分；权限过滤后计数为 0 不泄漏隐藏命中数；查询结果包括可见的实体/报告/任务分组。
 - **数据/接口**：`POST /search`（`q/filters/sort/limit`）；`GET/POST /views`、`DELETE /views/{id}`；`POST /rules` 转订阅。
 - **权限**：搜索前按 readable_condition 过滤事件/原文/实体/报告/任务；`link_only` 原文只按标题/链接匹配，不参与正文命中；无权限对象不参与联想/计数/高亮。
-- **当前基线**：解析/短语/排除/字段/日期/分组/权限过滤/保存视图已实现；搜索使用本地词项/字符串匹配（`SearchChunk` 尚未用于检索，pgvector 待环境适配）；“转订阅”UI 可跳转规则页，完整一键预填待完善。
+- **当前基线**：解析/短语/排除/字段/日期/分组/权限过滤/保存视图已实现；搜索使用本地词项/字符串匹配（`SearchChunk` 尚未用于检索，pgvector 待环境适配）；工具栏“转订阅规则”可按当前查询词生成暂停状态的站内事件规则（`POST /rules`，启用后可继续编辑）。
 
 ### 4.7 关注 `/watch`
 
@@ -275,7 +275,7 @@
 - **状态**：模型未配置/调用失败/输出校验失败显示原文与离线摘要；预算用尽返回 503 `MODEL_BUDGET_EXHAUSTED`，关键词检索与人工报告继续可用；无证据返回拒答；私有历史删除后不可恢复；来源 prompt 注入不触发工具/发信/扩权。
 - **数据/接口**：`POST /answers {question, threadId?, filters?, evidenceIds?, model?}`、`GET /answers/{id}`、`GET /threads`、`GET /threads/{id}`、`DELETE /threads/{id}`、`GET /jobs/{id}`、`POST /jobs/{id}/cancel`；`GET/POST /admin/models` 配置模型引用（禁止明文 key）；真实网关实现见 `docs/model-integration.md`。
 - **权限**：按当前用户与 scope/classification/对象 ACL 双重鉴权；问答历史私有（仅 owner），撤权/删除后列表与详情均不返回旧内容；管理员无权限不能读取提问/答案。
-- **当前基线**：真实 OpenAI 兼容模型网关（`opencode-go`/`openai-compatible`）已接入并实测（`deepseek-v4.1-flash` 引用证据回答）；引文/数字校验、一次修复、降级、预算、私有历史、撤权再鉴权均已有测试；转报告/转草稿按钮与流式输出尚未完整实现，AC-53 模型评测切换待办。
+- **当前基线**：真实 OpenAI 兼容模型网关（`opencode-go`/`openai-compatible`）已接入并实测（`deepseek-v4.1-flash` 引用证据回答）；引文/数字校验、一次修复、降级、预算、私有历史、撤权再鉴权均已有测试；问答答案卡支持“转为报告草稿”（生成草稿后定位到 `/reports`）；逐 token 流式输出尚未实现，AC-53 模型评测切换待办。
 
 ### 4.14 通知中心 `/inbox`
 
@@ -284,7 +284,7 @@
 - **状态**：无通知空态；投递异常显示结果未知/失败原因与可执行动作（重试/联系管理员）；外部渠道未审批时不出现可发送假按钮。
 - **数据/接口**：`GET /inbox`、`POST /inbox/read {ids?/snapshot?}`、`GET /deliveries/{id}`、`POST /deliveries/{id}/retry`；`PATCH /rules/{id}` 暂停。
 - **权限**：仅收件人本人可读/已读；管理员查看投递运维仅见脱敏信息（不显示完整 Webhook/密钥/受限标题）；发前再次鉴权，撤权项不发。
-- **当前基线**：站内通知/已读快照/投递账本/静默与限额/失败状态已实现；通知中心增加按类型计数筛选、单条标记已读、投递详情查看、失败投递重试（结果未知禁止盲目重试）与暂停相关规则按钮；外部渠道（飞书/企微/钉钉/邮件）真实适配器尚未接入，保持站内可用、外部明确失败/未配置。
+- **当前基线**：站内通知/已读快照/投递账本/静默与限额/失败状态已实现；通知中心增加按类型计数筛选、单条标记已读、投递详情查看、失败投递重试（结果未知禁止盲目重试）与暂停相关规则按钮；外部渠道（飞书/企微/钉钉/Bark/通用 Webhook/SMTP 邮件）真实适配器已接入，受审批、启用、环境+运行时总开关、出站白名单约束，未配置或未审批时明确失败/不发送，不伪造成功。
 
 ### 4.15 规则 `/rules`
 
@@ -295,7 +295,7 @@
 - **状态**：预演展示抑制原因与静默后发送时间；无权限目标标出并阻止启用；保存失败保留输入；规则归档后保留历史审计。
 - **数据/接口**：`GET/POST /rules`、`POST /rules/preview`、`PATCH /rules/{id}`、`GET /rules/{id}/matches`、`GET /inbox`、`GET /deliveries/{id}`、`POST /deliveries/{id}/retry`；worker 规则评估 `evaluate_rule_for_events` 与预演共享决策逻辑。
 - **权限**：个人规则仅 owner；团队规则需范围权限/审批；目标可达性与内容可读权在创建/预演/发送前都检查；不能把个人规则投向未授权团队渠道。
-- **当前基线**：白名单校验、预演无副作用、静默/限额/去重/合并/退订/站内投递、回执与失败状态、版本修订已实现并由测试覆盖；外部渠道适配器待接入；简化前端表单支持顶层 all/any 与关键词排除，复杂嵌套可经 API。
+- **当前基线**：白名单校验、预演无副作用、静默/限额/去重/合并/退订、站内与外部投递、回执与失败状态、版本修订已实现并由测试覆盖；外部规则流对已审批且开启投递的目标生成 `pending`/`scheduled` Delivery，由 worker 通过真实适配器发送，未满足条件的目标计入 `externalSkipped`；简化前端表单支持顶层 all/any 与关键词排除，复杂嵌套可经 API。
 
 ### 4.16 任务 `/tasks`
 
@@ -309,7 +309,7 @@
 
 ### 4.17 报告 `/reports`
 
-- **板块**：报告列表（已发布、我的草稿、待审核、定时计划、模板）；编辑器（标题、模板章节：摘要/关键变化/影响与假设/竞品对比/待办/来源与缺口、证据/事件引用、自动保存、版本）；审核预览（按目标受众实际可见内容）；版本比较/历史；发布/撤回/更正；定时计划；导出（Markdown/CSV，PDF 待接入）与水印。
+- **板块**：报告列表（已发布、我的草稿、待审核、定时计划、模板）；编辑器（标题、模板章节：摘要/关键变化/影响与假设/竞品对比/待办/来源与缺口、证据/事件引用、自动保存、版本）；审核预览（按目标受众实际可见内容）；版本比较/历史；发布/撤回/更正；定时计划；导出（Markdown/CSV/HTML/PDF）与水印。
 - **报告日报取数**：日报取上次成功截止至当日 08:30；周报取上个完整自然周；月报取上个自然月；注明时区；延迟到达旧事件列“补充发现”；模板章节固定但可拖动/配置（当前基线为结构化 sections）。
 - **审阅与发布**：
   - 作者与审批人分离；作者不能批准自己提交的团队/组织报告；审批人需 reviewer/team_lead 范围权限且对受众/引用可读；
@@ -318,9 +318,9 @@
   - 定时计划同一计划同一周期只出一份草稿（`schedule_id/window_key` 防重），未审批不自动外发；错过窗口通知编辑；
   - 导出带范围/版本/时间/操作者水印或文件头；CSV 对 `= + - @` 前缀加 `'` 防公式注入；下载时按当前受众重新鉴权（撤权后拒绝，历史导出记录仍可审计）；已下载文件无法远程收回，记录导出可追查。
 - **状态**：草稿自动保存与版本冲突提示（保留本地输入）；未审/已发/已撤回/已更正状态徽章；无权限受众内容不进入审核预览；发布失败显示具体受阻证据。
-- **数据/接口**：`GET/POST /reports`、`GET/PATCH /reports/{id}`、`POST /reports/{id}/actions {action: submit|approve|reject|publish|withdraw|correct,...}`、`POST /schedules`、`POST /schedules/{id}/run`、`POST /exports {editionId,format}`、`GET /exports/{id}/download`；模板 `/templates`（或报告内模板字段）；修订/审批审计与通知。
+- **数据/接口**：`GET/POST /reports`、`GET/PATCH /reports/{id}`、`POST /reports/{id}/actions {action: submit|approve|reject|publish|withdraw|correct,...}`、`GET/POST/PATCH/DELETE /templates`（被引用删除返回 409 `TEMPLATE_IN_USE`）、`GET/POST/PATCH/DELETE /schedules`、`POST /schedules/{id}/run`、`POST /exports {editionId,format}`（`markdown|csv|html|pdf`）、`GET /exports`、`GET /exports/{id}/download`；`POST /reports` 支持 `templateId/sections/inputRefs`；修订/审批审计与通知。
 - **权限**：报告属于 scope/classification；作者/审批人/受众三者分离校验；导出仅授权用户，范围随撤权实时重算；管理员不自动读取受限正文。
-- **当前基线**：报告草稿/提交/审批/发布/撤回/更正/版本/受众校验/定时防重/Markdown/CSV 导出/水印/CSV 防注入/撤权后下载拒绝已实现并测试；PDF 导出、富文本章节拖拽、逐字符版本对比、模板管理 UI 待增强；真实邮件/定时外发渠道未接入。
+- **当前基线**：报告草稿/提交/审批/发布/撤回/更正/版本/受众校验/定时防重、定时计划修改/删除/立即生成、模板 CRUD 与选择、Markdown/CSV/HTML/PDF 导出（HTML 转义、水印、CSV 防注入、撤权后下载再鉴权、导出历史）已实现并测试；`/reports` 前端已接入模板管理、计划面板与导出面板；PDF 通过 Playwright Chromium 渲染且已本地实测；富文本章节拖拽、逐字符版本对比与真实邮件外发未接入。
 
 ### 4.18 提交情报 `/submit`
 
@@ -336,9 +336,9 @@
 - **板块**：账号信息与角色/范围摘要；收藏夹（多文件夹、私有笔记、归并后重定向、撤权后不泄漏）；稍后读；浏览历史（可清空/受权限过滤）；保存视图；偏好（语言/主题/密度/时区/静默时段/通知模式）；渠道绑定（站内提醒测试/微信等按策略启用）；负反馈“减少此类”与撤销。
 - **交互**：编辑收藏夹/笔记/删除条目；清空历史（当前基线提示策略/无假按钮）；修改偏好自动保存并显示保存状态；受策略限制时明确原因与可执行动作；个人资料/密码管理（本地账号）。
 - **状态**：无收藏/历史空态；保存失败保留输入；撤权对象从列表/笔记预览移除；删号/停用后不可登录且历史不再显示。
-- **数据/接口**：`GET /me`、`GET/PATCH /me/preferences`、`GET /me/history`、`GET/POST /collections`、`PUT/DELETE /collections/{id}/items/{eventId}`、`GET/POST /views`、`DELETE /views/{id}`、`PUT /me/reading/{eventId}`、`GET/POST/DELETE /watches`。
+- **数据/接口**：`GET /me`、`GET/PATCH /me/preferences`、`GET /me/history`、`DELETE /me/history`、`GET/POST /collections`、`PUT/DELETE /collections/{id}/items/{eventId}`、`GET/POST /views`、`DELETE /views/{id}`、`PUT /me/reading/{eventId}`、`GET/POST/DELETE /watches`。
 - **权限**：全部个人数据仅 owner；服务端按当前权限过滤事件与历史；个人设置不改变团队规则；渠道绑定受部署白名单/策略限制。
-- **当前基线**：收藏/稍后读/历史/保存视图/偏好/引导状态/隐私过滤已实现；清空历史与渠道绑定 UI 部分按策略占位并说明。
+- **当前基线**：收藏/稍后读/历史/保存视图/偏好/引导状态/隐私过滤已实现；`/me` 已提供带确认对话框的“清空浏览历史”（仅删除本人记录且幂等）；渠道绑定 UI 仍按策略占位并说明。
 
 ### 4.20 管理端总览与导航 `/admin`
 
@@ -366,21 +366,21 @@
 
 ### 4.23 系统设置 `/admin/settings`
 
-- **板块**：组织与范围（成员/角色/授权）；登录配置（本地登录开关、OIDC 接口占位、钉钉/企业 SSO 待配置）；模型与凭据引用（provider/model/baseUrl/凭据引用，只显示脱敏尾号、默认模型、模型预算）；投递通道（站内/飞书/企微/钉钉/邮件，启用/审批/测试/凭据引用）；数据与保留期、策略与功能开关（retention、externalDeliveryEnabled、cookie Secure、demoData）；变更前差异/影响预览与审计号。
+- **板块**：组织与范围（成员/角色/授权）；登录配置（本地登录开关、OIDC 授权码 + PKCE 配置与状态说明）；模型与凭据引用（provider/model/baseUrl/凭据引用，只显示脱敏尾号、默认模型、模型预算）；投递通道（站内/飞书/企微/钉钉/Bark/通用 Webhook/SMTP 邮件，审批/启用/停用/测试/凭据引用与 `env:` 配置示例）；数据与保留期、策略与功能开关（retention、externalDeliveryEnabled、cookie Secure、demoData）；变更前差异/影响预览与审计号。
 - **交互**：所有策略保存前展示变更 diff 与影响对象；敏感动作（权限/出站/恢复/批量导出）需确认/再认证与审批引用；明文 API Key 被拒绝；只回显凭据尾号；成员变更立即递增 `policyVersion` 并撤销/失效相关权限；保存写审计。
 - **状态**：未配置 OIDC/LDAP 明确不可用；策略值不合法 422 并标字段；外部渠道未审批不能测试/发送；演示数据开关下次启动/种子生效，不即时创建/删除数据；配置错误回滚并保留输入。
-- **数据/接口**：`GET/PATCH /admin/policies`、`GET/POST /admin/channels`、`POST /admin/channels/{id}/test`、`GET/POST /admin/models`、`GET /scopes`、成员/用户管理接口、`/admin/settings`；策略 runtime 读取：retention（worker）、model budget（问答）、external delivery（AND env 门）、cookie Secure、demoData。
+- **数据/接口**：`GET/PATCH /admin/policies`、`GET/POST /admin/channels`、`PATCH /admin/channels/{id}`（审批/启用/停用，外部渠道启用前须审批，撤销审批自动停用，写审计）、`POST /admin/channels/{id}/test`、`GET/POST /admin/models`、`GET /scopes`、成员/用户管理接口、`/admin/settings`；策略 runtime 读取：retention（worker）、model budget（问答/事件分析）、external delivery（AND env 门）、cookie Secure、demoData。
 - **权限**：系统设置仅 admin（审计员只读脱敏）；团队负责人仅成员角色范围内管理，不可授予全局 admin；模型/渠道/凭据引用不回显密钥；不修改真实生产环境除非部署授权。
-- **当前基线**：策略 diff/运行时读取/模型凭据引用/渠道审批/用户/根范围管理/审计号已实现；OIDC/LDAP 真实配置、真实外部渠道、组织目录同步待环境联调；前端设置页面支持若干结构化字段（复杂策略 JSON 可经 API）。
+- **当前基线**：策略 diff/运行时读取/模型凭据引用/渠道审批生命周期（审批、启用、停用、撤销审批）/用户/根范围管理/审计号已实现；`/admin/settings` 支持六类外部渠道审批与启停按钮、按渠道类型展示配置引用示例与错误提示；OIDC 配置与登录闭环已实现，真实 IdP、LDAP/目录同步与真实渠道凭据仍待环境联调；复杂策略 JSON 可经 API。
 
 ### 4.24 运行中心 `/admin/ops`
 
 - **板块**：健康与就绪（DB/队列/模型/备份/最近错误，脱敏）；队列与任务（Job 账本状态、超时/重试、traceId 查询）；来源采集覆盖与失败；投递状态/死信/回执/未知结果；模型用量与预算（token/耗时/估算成本、80/100% 阈值、按团队聚合）；审计查询（action/object/time 脱敏）；备份与恢复演练记录；团队使用统计（<5 人隐藏）；系统指标/容量。
 - **交互**：按 traceId 追链路；单项任务重试/限速重放（安全状态才允许）；查看死信原因与决策；触发备份/恢复演练记录（生产恢复需审批与停维护）；导出审计/用量（按权限脱敏）；预算阈值修改经 `/admin/policies`。
 - **状态**：依赖不可用/降级明确显示（Redis/模型/外部渠道）；未知投递不自动重发并提示人工核对；无数据空态；不展示假统计。
-- **数据/接口**：`GET /ops/health`、`GET /ops/metrics`（如启用）、`GET /audit`、`GET /usage`、`GET /jobs`、`GET /jobs/{id}`、`POST /jobs/{id}/cancel`、`GET/POST /backups`、`GET/POST /restore-drills`、`GET /deliveries/{id}`、`POST /deliveries/{id}/retry`；运维/审计角色依赖。
+- **数据/接口**：`GET /ops/health`、`GET /ops/metrics`、`GET /ops/metrics/prometheus`、`GET /ops/deliveries`（`state` 过滤、脱敏错误与 targetKey）、`GET /audit`、`GET /usage`、`GET /jobs`、`GET /jobs/{id}`、`POST /jobs/{id}/cancel`、`GET/POST /backups`、`GET/POST /restore-drills`、`GET /deliveries/{id}`、`POST /deliveries/{id}/retry`；仅 admin/auditor 可访问运维接口。
 - **权限**：admin/auditor；管理员可查故障与脱敏审计，但不因运维身份读取受限正文/私人提问/密钥；审计结果脱敏；死信重试不绕过权限与审批。
-- **当前基线**：健康/审计/用量/预算/团队隐藏/备份记录/恢复演练/Job 状态/投递状态已实现并有测试；完整 Prometheus 指标采集、真实 `pg_dump`/恢复、限速重放 UI 与真实队列联调待环境。
+- **当前基线**：健康/审计/用量/预算/团队隐藏/备份记录/恢复演练/Job 状态/投递状态已实现并有测试；新增 `ops/deliveries` 脱敏投递列表与 `ops/metrics`/`ops/metrics/prometheus` 指标导出（事件/原文/来源/投递/任务/审计/模型预算/备份/队列降级），`/admin/ops` 已接入指标摘要与投递重试面板；真实 `pg_dump`/恢复、完整外部监控告警接入、限速重放 UI 与真实队列联调待环境。
 
 ## 5. 关键跨板块流程
 
@@ -445,33 +445,33 @@
 
 | F | 能力 | 主要页面 | 关键 API / 模块 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| F01 | 组织、登录与权限 | `/login`、`/me`、管理设置成员 | auth/policy、`/auth/*`、`/me`、`/scopes`、members | 本地账号/CSRF/范围/密级/审核隔离已测；OIDC/LDAP 待联调 |
+| F01 | 组织、登录与权限 | `/login`、`/me`、管理设置成员 | auth/oidc/policy、`/auth/*`、`/me`、`/scopes`、members | 本地账号/CSRF/范围/密级/审核隔离已测；OIDC 授权码 + PKCE 已实现并测试，真实 IdP 与 LDAP 待联调 |
 | F02 | 信息源、分组与采集 | `/admin/sources`、`/watch` | `/sources*`、`/packs*`、workers poll_source、目录/爬取脚本 | 试取/补采/健康/worker/78 源目录/实时爬取已实现；真实外部源按白名单与条款配置 |
-| F03 | 标准化、翻译、摘要 | `/events/:id`、`/admin/sources` | collect.py、search 索引、AnalysisRun | 原文版本/许可/指纹已测；真实翻译/摘要模型待接（当前离线抽取/真实模型问答） |
+| F03 | 标准化、翻译、摘要 | `/events/:id`、`/admin/sources` | collect.py、search 索引、AnalysisRun、ai_enrichment | 原文版本/许可/指纹已测；真实模型事件分析（摘要/事实提案，`POST /events/{id}/analysis`）与影响生成已接；自动翻译待接 |
 | F04 | 跨源事件与纠错 | `/events/:id`、`/admin/review` | events、reviews、scoring、EventMapping | 归并/修订/纠错/合并拆分/撤稿依赖/冲突状态已实现测试 |
 | F05 | 今日与消息流 | `/today`、`/feed` | `/home`、`/events`、`/posts` | 页面与接口已实现；滚动/推荐个性化细节待人工回归 |
 | F06 | 搜索与个人工作区 | `/search`、`/me`、`/watch` | `/search`、`/views`、`/collections`、`/me/*` | 语法/权限/视图/收藏/历史已实现；SearchChunk 尚未用于检索，pgvector 待接入 |
 | F07 | 专题、企业与竞品 | `/topics/:id`、`/competitors`、`/entities/:id` | topics/entities/monitors/compare | 实体/专题/监控/对比/差异已实现；自动消歧与页面自动抽取待增强 |
 | F08 | 趋势雷达 | `/trends` | `/trends`、TrendSnapshot | 计算/缺口/加速/下钻/图表+数据表已实现测试 |
-| F09 | 公司/团队影响分析 | `/events/:id` impacts、`/team` 画像 | profiles/impacts/ProfileRevision | 画像版本/复核/过期/范围隔离/影响生成已实现；真实模型影响生成未接，当前离线规则 |
-| F10 | 有引用的研究问答 | `/ask` | `/answers`、`/threads`、model_gateway | 真实模型已接入并实测；引文/数字校验/修复/降级/预算/私有历史/撤权已测；流式与 AC-53 待做 |
-| F11 | 规则与通知 | `/rules`、`/inbox` | `/rules*`、`/inbox`、deliveries、delivery service/worker | 预演/静默/限额/去重/合并/回执/站内投递已测；外部渠道适配器待接 |
+| F09 | 公司/团队影响分析 | `/events/:id` impacts、`/team` 画像 | profiles/impacts/ProfileRevision、ai_enrichment | 画像版本/复核/过期/范围隔离/模型化影响生成（证据/数字校验、一次修复、降级与 AnalysisRun）已实现并测试 |
+| F10 | 有引用的研究问答 | `/ask` | `/answers`、`/threads`、model_gateway | 真实模型已接入并实测；引文/数字校验/修复/降级/预算/私有历史/撤权已测；转报告草稿已接；流式与 AC-53 待做 |
+| F11 | 规则与通知 | `/rules`、`/inbox` | `/rules*`、`/inbox`、deliveries、delivery service/worker/channel_adapters | 预演/静默/限额/去重/合并/回执/站内投递已测；六类外部渠道适配器、审批启停、规则→pending→worker 投递流已测，真实凭据联调待环境 |
 | F12 | 协作与行动 | `/events/:id` 评论/任务、`/tasks` | comments、tasks、TaskHistory | 限域评论/乐观锁/阻塞/结论依据/转交/复开已测；到期汇总 UI 待增强 |
-| F13 | 简报与报告 | `/reports` | reports/actions/schedules/exports | 审阅/自审拦截/受众校验/版本/更正/定时防重/Markdown/CSV 导出/水印/撤权已测；PDF/富文本编辑待做 |
-| F14 | 治理与运营 | `/admin/review`、`/admin/ops`、`/admin/settings` | governance、ops、audit、usage、backups | 审计脱敏/预算/小团队隐藏/备份演练记录/策略运行时已测；真实 pg 备份/监控待联调 |
+| F13 | 简报与报告 | `/reports` | reports/actions/templates/schedules/exports | 审阅/自审拦截/受众校验/版本/更正/定时防重/模板 CRUD/Markdown/CSV/HTML/PDF 导出/水印/撤权已测；富文本编辑与真实邮件外发待做 |
+| F14 | 治理与运营 | `/admin/review`、`/admin/ops`、`/admin/settings` | governance、ops_extra、audit、usage、backups | 审计脱敏/预算/小团队隐藏/备份演练记录/策略运行时/投递与 Prometheus 指标接口已测；真实 pg 备份与外部监控接入待联调 |
 | F15 | 运维与连续性 | `/admin/ops`、部署配置 | Compose/Nginx/Dockerfile/Alembic/CI/scripts | 配置校验/迁移/单测/降级已通过；完整栈/容量/恢复演练需环境联调 |
 
 ## 10. 当前差距与优先级
 
-**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答、78 源目录/69 默认源与实时爬取、80 项后端测试、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
+**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成、78 源目录/69 默认源与实时爬取、六类外部通知适配器与规则投递流、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE 登录、Prometheus/投递运维接口、171 项后端测试（20 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
 
 **待环境联调/后续迭代（按优先级）**：
 1. **P0 生产部署验证**：完整 Compose 镜像构建/启动、PostgreSQL 16 + pgvector、Redis/Celery worker/beat、Nginx TLS、真实备份/恢复 RPO/RTO 与容量压测。
-2. **P0 安全与身份**：真实 OIDC/LDAP/企业目录同步、权限矩阵回归、敏感动作再认证/审批引用、外部渠道密钥管理联调。
-3. **P1 外部投递与来源**：飞书/企微/钉钉/邮件真实适配器与回执查询、X 官方 API/Reddit OAuth/付费数据源、官网定价与竞品页结构化 diff（按条款授权）。
-4. **P1 AI 能力**：翻译/摘要/影响分析接入真实模型、pgvector/中文全文索引、模型评测集与切换回退（AC-53）、流式输出与预算细化。
-5. **P2 产品体验**：报告 PDF/富文本编辑/模板管理、浏览器级滚动保持与三屏宽/键盘无障碍回归、移动端细节、未完成页面的交互增强。
-6. **P2 治理运营**：结构化指标监控/告警值班、自动清理审批、团队使用价值统计报表、数据治理导出/删除审批界面。
+2. **P0 安全与身份**：真实 OIDC IdP 联调、LDAP/企业目录同步、权限矩阵回归、敏感动作再认证/审批引用、真实渠道密钥管理联调。
+3. **P1 外部投递与来源**：飞书/企微/钉钉/Bark/Webhook/邮件的真实凭据与断网回执演练、X 官方 API/Reddit OAuth/付费数据源、官网定价与竞品页结构化 diff（按条款授权）。
+4. **P1 AI 能力**：自动翻译、pgvector/中文全文索引、模型评测集与切换回退（AC-53）、流式输出与预算细化。
+5. **P2 产品体验**：报告富文本编辑与逐字符版本对比、浏览器级滚动保持与三屏宽/键盘无障碍回归、移动端细节、个人渠道绑定。
+6. **P2 治理运营**：外部 Prometheus 采集与告警值班接入、自动清理审批、团队使用价值统计报表、数据治理导出/删除审批界面。
 
 ## 11. 验收追踪与文档关系
 

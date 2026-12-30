@@ -61,15 +61,16 @@ Beat 计划（可经 `FSR_POLL_DISPATCH_INTERVAL`、`FSR_RULE_EVAL_INTERVAL`、`
 - 服务内部行为（摘要回执）：
   - 即时站内命中 → 生成 `delivered` 的 `alert` Delivery、回执与 InboxItem（`delivery:<id>:<recipient>` 幂等），按 `delivery_key` 合并多规则 `ruleIds/reasons`；
   - 静默时段（`in_quiet_window`）与每日限额超额 → 合并为 `scheduled` 的 `digest` Delivery（每规则/收件人/渠道/本地日一条，含 `payload.items`），到点后在下一次规则评估开头由 `_deliver_due_digests` 再次鉴权、剔除失权项并生成单条摘要 InboxItem；
-  - 收件人逐个 `can_read`；`in_app` 无 `userId` 时按渠道范围可见成员展开（无成员回退规则所有者）；外部渠道不在评估器发送（`externalSkipped`）。
-- `evaluate_rules` 自身只返回汇总计数（`rules/skippedRules/invalidRules/errors/matched/immediate/delivered/inboxCreated/scheduled/deferred/suppressed/deduplicated/externalSkipped/deliveredDigests/cancelledDigests`）。重复消费由服务唯一键与账本去重，`errors` 表示单规则异常已回滚并继续其他规则。
+  - 收件人逐个 `can_read`；`in_app` 无 `userId` 时按渠道范围可见成员展开（无成员回退规则所有者）；外部目标和显式收件人按规则所有者/指定用户校验可读性。
+  - 外部目标仅在渠道已启用、已审批、且环境开关与运行时 `outbound.externalDeliveryEnabled` 同时开启时生成 `pending` 的 `alert` Delivery（静默时段/每日限额时生成 `scheduled` alert，到点由 `deliver_pending` 发送），并计入 `externalScheduled`；不满足条件的目标计入 `externalSkipped`，不伪造成功。评估器自身不发起网络请求。
+- `evaluate_rules` 自身只返回汇总计数（`rules/skippedRules/invalidRules/errors/matched/immediate/delivered/inboxCreated/scheduled/deferred/suppressed/deduplicated/externalSkipped/externalScheduled/deliveredDigests/cancelledDigests`）。重复消费由服务唯一键与账本去重，`errors` 表示单规则异常已回滚并继续其他规则。
 
 ### 4. 投递（`deliver_pending`）
 
 - 处理**非 digest** 的 `pending/retry_wait`（`next_attempt_at` 为空或已到）与 `scheduled`（`scheduled_for` 已到），按 `created_at, id` 排序，最多 `limit`（上限 500）。`digest` 行由 `evaluate_rules` 复用的 delivery service 到期汇总，本函数不拆条投递（避免破坏静默汇总语义）；`unknown` 永不自动重试。
 - **站内**（`channel_id` 为空或渠道 `kind="in_app"`）：发前重新鉴权（用户 active、`can_read`、事件未撤回/未合并）；以 `delivery:<deliveryId>` 为 `InboxItem.dedupe_key` 幂等创建站内条目（标题来自 payload/事件标题，不写正文），Delivery 置 `delivered`，写 `DeliveryReceipt(state="delivered")`。
-- **外部渠道**：默认 `FSR_EXTERNAL_DELIVERY_ENABLED=false` 时一律不发送，Delivery 置 `failed`、`last_error="external_delivery_not_enabled"`；即使开启，未批准/停用渠道记 `channel_not_approved`/`channel_disabled`，批准后因仓库尚无真实发送适配器记 `external_adapter_not_configured`。**不存在伪造成功或网络发送路径**；写 `DeliveryReceipt(state="failed", sent=false)`。
-- **重试**：仅站内/数据库安全失败进入重试：第 1/2/3 次失败分别延迟 1/5/30 分钟（`retry_wait`），第 4 次进入 `dead`；每次写回执。`unknown` 永不自动重试（查询不包含，入口直接跳过）。
+- **外部渠道**：通过 `app.services.channel_adapters.send_external_channel` 发送，支持飞书、企业微信、钉钉（加签）、Bark、通用 Webhook 与 SMTP 邮件。默认 `FSR_EXTERNAL_DELIVERY_ENABLED=false` 或运行时策略关闭时不发送，Delivery 置 `failed`、`last_error="external_delivery_not_enabled"`；未批准/停用渠道记 `channel_not_approved`/`channel_disabled`；目标需通过出站白名单与 SSRF/DNS 校验，配置/凭据缺失记永久失败 `channel_config_error`。结果按 `delivered`、`retry_wait`、`unknown`、`dead`、`failed` 写回并生成 `DeliveryReceipt`，不伪造成功，响应/回执/日志不包含 Webhook 地址或密钥。
+- **重试**：站内与外部可重试失败共用 1/5/30 分钟退避（第 4 次进入 `dead`，`retry_wait` 到期后由下一次 `deliver_pending` 重试）；`unknown`（请求可能已到达提供方但未获明确回执）永不自动重试（查询不包含，入口直接跳过）；永久配置错误直接 `failed` 不重试。每次尝试写回执。
 - 撤权/停用/事件撤回或合并（alert）→ `cancelled`，写回执，不创建站内条目。非法/缺失渠道、缺失收件人以 `failed`/`cancelled` 记录，不伪装成功。
 
 ### 5. 报告（`generate_reports`）
@@ -117,7 +118,7 @@ docker compose -f infra/docker-compose.yml exec worker \
 
 ## 已知边界
 
-- 无真实外部渠道/模型发送适配器；`evaluate_rule_for_events` 完全跳过外部目标（`externalSkipped`），手工/遗留外部 Delivery 在 `deliver_pending` 以失败+回执记录（等待企业环境接入）。
+- 真实外部渠道适配器已实现并经 monkeypatch 覆盖各提供方 payload/业务码/重试/unknown 路径，但测试不访问真实渠道网络；生产需配置凭据引用、审批/启用渠道、外部总开关、运行时策略与出站白名单后做真实渠道联调。
 - 静默/限额摘要（`digest`）与即时投递由 `app.services.delivery.evaluate_rule_for_events` 统一生成；`deliver_pending` 不处理 digest。规则评估依赖 `worker beat` 每 60s 运行（摘要到期也由下一次评估触发），因此摘要最多延迟一个评估周期。
 - `evaluate_rules` 以规则所有者作为文档可见性主体（所有者停用/缺失则跳过并计入 `skippedRules`）；收件人逐个 `can_read`。若规则需要以其他身份评估，应在 API 显式触发。
 - `evaluate_rules` 依赖事件已由 API/归并流程创建；`poll_source` 只写原文/证据/搜索块与 `PollRun`，不直接建事件，也不写 OutboxEvent。

@@ -37,10 +37,10 @@ docs/                  产品、站点、数据、服务、部署、运维、验
 1. **采集**：来源（RSS/JSON API/页面差异/人工）→ `collect.fetch_text/parse_*/normalize_item` → `ingest_items` 同事务写入 `posts/post_revisions/evidence/search_chunks` 与 `PollRun`；首次接入只取最近 7 天 ≤100 条（historical），主轮询水位不推进，worker 以 `cursor.liveSince` 作为后续实时起点。
 2. **事件**：事件归并/纠错/评分接口（API 服务与测试）产生 `events/event_revisions/event_evidence/claims`；`analyze_event` 仅做离线抽取，写入待核修订与 `analysis_runs`，不覆盖人工结论。
 3. **读取**：今日/动态/搜索/趋势/问答/导出全部先应用 `policy.can_read` / `readable_condition`（范围 + 密级 + 角色 + 显式 ACL），无权限一率 404 语义。
-4. **规则**：`evaluate_rules` 以规则所有者可见、规则范围及上下级范围内的事件调用共享 `app.services.delivery.build_event_documents` + `evaluate_rule_for_events`（与 API 规则预演/立即评估同一实现）：白名单条件 → 去重 → 撤回/抑制 → 静默/每日限额（合并为 `scheduled` 的 `digest`）→ 即时站内投递；收件人逐个 `can_read`，唯一键合并多规则命中原因，外部渠道不在评估器发送。
-5. **投递**：共享 service 的即时站内命中直接生成 `delivered` Delivery + 回执 + InboxItem；静默/限额 digest 到点由下一次规则评估再次鉴权后生成单条摘要 InboxItem。`deliver_pending` 负责非 digest 的 `pending/retry_wait/scheduled`（手工/遗留/更正等）发前再鉴权与站内投递，外部渠道无可用的真实适配器时置 `failed` 并写回执，不伪造成功；`unknown` 不自动重试。
-6. **报告**：`generate_reports` 按 `(schedule_id, window_key)` 只生成当期草稿；审阅、发布、更正、导出由 API 完成并保留版本与审批人。
-7. **运维**：`maintenance` 清理过期运行性数据并写审计；`run_restore_drill` 只记录检查清单，不覆盖数据。
+4. **规则**：`evaluate_rules` 以规则所有者可见、规则范围及上下级范围内的事件调用共享 `app.services.delivery.build_event_documents` + `evaluate_rule_for_events`（与 API 规则预演/立即评估同一实现）：白名单条件 → 去重 → 撤回/抑制 → 静默/每日限额（站内合并为 `scheduled` 的 `digest`；外部目标生成 `pending` 或 `scheduled` alert）→ 即时站内投递。收件人逐个 `can_read`，唯一键合并多规则命中原因；外部目标仅在渠道启用、已审批且外部投递总开关开启时入队，否则计入 `externalSkipped`，评估器自身不发网络请求。
+5. **投递**：共享 service 的即时站内命中直接生成 `delivered` Delivery + 回执 + InboxItem；静默/限额 digest 到点由下一次规则评估再次鉴权后生成单条摘要 InboxItem。`deliver_pending` 负责非 digest 的 `pending/retry_wait/scheduled`（站内/外部/更正等）发前再鉴权；站内写 InboxItem 与回执，外部通过 `channel_adapters`（飞书/企微/钉钉/Bark/Webhook/SMTP）发送并回写状态与回执，配置/凭据不足明确失败，`unknown` 不自动重试。
+6. **报告**：`generate_reports` 按 `(schedule_id, window_key)` 只生成当期草稿；模板 CRUD、计划管理、审阅、发布、更正、Markdown/CSV/HTML/PDF 导出与导出历史由 API 完成并保留版本与审批人。
+7. **运维**：`maintenance` 清理过期运行性数据并写审计；`run_restore_drill` 只记录检查清单，不覆盖数据；`ops/deliveries` 提供脱敏投递列表，`ops/metrics` 与 `ops/metrics/prometheus` 导出运行指标（admin/auditor）。
 
 ## 4. 权限、事务与幂等
 
@@ -85,7 +85,7 @@ SQLite 读回时间为 naive，worker 统一以 `_aware()` 按 UTC 处理；所�
 
 ## 8. 安全边界
 
-- 默认无匿名访问、无公开注册；本地账号一等；OIDC 需企业环境配置并验证，LDAP 同步未实现（界面明确不可用）。
+- 默认无匿名访问、无公开注册；本地账号一等；OIDC 授权码 + PKCE 登录闭环已实现（模拟 IdP 测试覆盖），真实 IdP 需企业环境配置并联调，LDAP/目录同步未实现（界面明确不可用）。
 - 采集与外部请求经 `collect.guard_outbound_url`：仅 http/https、主机白名单、DNS 解析后拒绝私网/环回/链路本地/元数据地址、禁止自动重定向、响应体上限与超时。
 - 不把模型/Webhook 密钥写入仓库或前端；环境模板仅占位。审计只存脱敏差异（`audit.sanitize`），worker 审计只写计数/状态。
 - 导出与报告发布由 API 鉴权、审批与版本控制；链接每次打开重新鉴权。

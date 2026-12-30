@@ -86,7 +86,7 @@ npm --prefix apps/web run dev                                       # http://127
 全部配置项及中文注释见 [`infra/.env.example`](infra/.env.example)，通过 `FSR_*` 环境变量读取：
 
 - **生产必填/必改**：`FSR_ENV=production`、强随机 `FSR_SECRET_KEY`、强 `POSTGRES_PASSWORD`、`FSR_DEMO_DATA=0`、`FSR_ALLOW_DEFAULT_ADMIN=0`、真实 CORS 来源与明确的出站白名单（`FSR_ALLOWED_OUTBOUND_HOSTS`，为空表示禁止所有外部抓取）。
-- **未配置时明确不可用**：外部模型、外部通知渠道、企业 SSO。界面与服务会标注不可用并降级，不伪造外部调用或发送成功。基线离线分析为 `offline-rules`；外部渠道没有真实发送适配器，保持失败并写回执；LDAP/目录同步尚未实现。
+- **未配置时明确不可用**：外部模型、外部通知渠道、企业 SSO 默认关闭。真实 OpenAI 兼容模型网关已实现并用凭据引用实测，失败/预算耗尽/校验不通过时明确降级 `offline-rules`；外部通知适配器支持飞书、企业微信、钉钉（加签）、Bark、通用 Webhook 与 SMTP 邮件，须同时满足渠道已审批、已启用、`FSR_EXTERNAL_DELIVERY_ENABLED=true`、运行时 `outbound.externalDeliveryEnabled=true` 与出站白名单，凭据用 `env:`/`dsh:`/`file:` 引用，不伪造发送成功。OIDC 授权码 + PKCE 登录闭环已实现（未配置时明确不可用），真实 IdP 仍需联调；LDAP/目录同步尚未实现。
 - **密钥**：不要提交 `infra/.env`、真实凭据或 Webhook 地址。审计与 worker 日志只记录计数与状态。
 
 Nginx 路由、TLS、迁移、管理员初始化、备份恢复、升级与回滚见 [部署指南](docs/deployment.md)；监控阈值、保留期与降级手册见 [运维手册](docs/operations.md)。
@@ -119,7 +119,7 @@ docker compose -f infra/docker-compose.yml --env-file infra/.env.example config 
 bash scripts/verify.sh        # 依次运行 API 测试、前端 typecheck/build、worker/shell 语法与 Compose 配置
 ```
 
-AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地验证已通过：API pytest（80 项）、前端 typecheck/build、空库 Alembic 升级、`bash scripts/verify.sh`，以及基线独立的独立验收（`spec-001`，返工后 PASS）。真实 OpenAI 兼容模型网关已使用凭据引用完成实测（见[模型接入](docs/model-integration.md)），密钥不入仓库。逐项生产验收仍如实记录在该文件：OIDC/LDAP、外部通知渠道、含 PostgreSQL/Redis/Celery 的完整 Compose 栈、真实备份恢复演练与容量验证仍**需要环境联调**；AC-53（模型评测与切换流程）尚未完成。已核实的 69 个默认可接入订阅源/API（四类频道共 78 个来源）见[消息源调研](docs/source-research.md) 与 `packages/sources/catalog.json`；`scripts/live_crawl.py` 支持带浏览器请求头与域名限速的实时爬取。
+AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地验证已通过：API pytest（171 项，20 个测试模块）、前端 typecheck/build（含 `/portal`）、空库 Alembic 升级、真实 PDF 渲染与 `bash scripts/verify.sh`，以及基线独立的独立验收（`spec-001`，返工后 PASS）。真实 OpenAI 兼容模型网关已使用凭据引用完成实测（见[模型接入](docs/model-integration.md)），密钥不入仓库。本轮已落地并测试：模型化事件分析与影响生成、六类真实外部通知适配器与审批/投递流、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录、前端报告/问答/搜索/事件/运维板块增强。逐项生产验收仍如实记录在该文件：真实 IdP、真实渠道凭据与断网回执、含 PostgreSQL/Redis/Celery 的完整 Compose 栈、真实备份恢复演练与容量验证仍**需要环境联调**；AC-53（模型评测与切换流程）尚未完成。已核实的 69 个默认可接入订阅源/API（四类频道共 78 个来源）见[消息源调研](docs/source-research.md) 与 `packages/sources/catalog.json`；`scripts/live_crawl.py` 支持带浏览器请求头与域名限速的实时爬取。
 
 ## 项目结构
 
