@@ -38,6 +38,7 @@ from .rules_engine import (
     quiet_resume_time,
     validate_predicate,
 )
+from . import runtime_policy
 
 SUPPORTED_IN_APP = "in_app"
 
@@ -329,7 +330,10 @@ def evaluate_rule_for_events(
       checked again; unauthorized items are dropped and never counted or titled).
     - Unique delivery keys dedupe repeated worker consumption and multiple rules hitting the same
       event revision/recipient/channel; overlapping rules append their ruleId/reasons.
-    - External channels are never sent from this offline evaluator.
+    - External destinations that are enabled, approved and covered by the effective
+      outbound policy create pending/scheduled deliveries for the worker adapter;
+      all other external destinations are skipped and counted in ``externalSkipped``.
+      This evaluator itself never performs network I/O.
     """
     validate_predicate(rule.predicate or {})
     now = _aware(now)
@@ -357,6 +361,7 @@ def evaluate_rule_for_events(
         "deliveryIds": [],
         "reasons": {},
         "externalSkipped": 0,
+        "externalScheduled": 0,
     }
     if not getattr(rule, "enabled", False) or getattr(rule, "status", "enabled") in ("archived",):
         # Draft/paused/disabled/unsubscribed rules never emit or flush deliveries.
@@ -374,18 +379,30 @@ def evaluate_rule_for_events(
 
     # Resolve destinations to (channel, recipients) pairs once.
     channel_recipients: List[tuple] = []
+    external_allowed = runtime_policy.external_delivery_status(db)["enabled"]
     for destination in normalize_destinations(rule.destinations):
         kind = destination.get("kind") or "in_app"
         channel = _resolve_channel(db, rule, destination)
-        if kind != "in_app":
-            # Never send external channels from the local evaluator.
-            summary["externalSkipped"] += 1
-            bump("external_not_sent")
-            continue
-        if channel is None or channel.kind != "in_app" or not channel.enabled:
-            bump("channel_unavailable")
-            continue
-        recipients = _recipients_for_destination(db, rule, destination, channel)
+        if kind == "in_app":
+            if channel is None or channel.kind != "in_app" or not channel.enabled:
+                bump("channel_unavailable")
+                continue
+            recipients = _recipients_for_destination(db, rule, destination, channel)
+        else:
+            if (
+                channel is None or channel.kind != kind or not channel.enabled
+                or not channel.approved or not external_allowed
+            ):
+                summary["externalSkipped"] += 1
+                bump("external_not_sent")
+                continue
+            if destination.get("recipientUserId"):
+                recipients = _recipients_for_destination(db, rule, destination, channel)
+            else:
+                # External destinations are channel/group targets; use the rule owner for
+                # authorization/tracking instead of fanning out one send per scope member.
+                owner = db.get(User, rule.owner_id) if rule.owner_id else None
+                recipients = [owner] if owner is not None and owner.status == "active" else []
         if not recipients:
             bump("no_recipient")
         for recipient in recipients:
@@ -427,6 +444,26 @@ def evaluate_rule_for_events(
             # Quiet hours -> scheduled digest (one per recipient/rule/day/channel).
             if in_quiet_window(now, quiet, timezone_name):
                 resume = quiet_resume_time(now, quiet, timezone_name)
+                if channel.kind != "in_app":
+                    delivery = Delivery(
+                        delivery_key=alert_key, rule_id=rule.id, channel_id=channel.id, recipient_user_id=recipient.id,
+                        event_id=event_id, event_revision_id=doc.get("eventRevisionId"), event_rev=rev,
+                        mode="event", kind="alert", state="scheduled", scheduled_for=resume,
+                        created_at=now, updated_at=now, attempt_count=0,
+                        reason={"ruleId": rule.id, "ruleIds": [rule.id], "reasons": [{"ruleId": rule.id, "ruleName": rule.name, "matched": rule_reasons}], "eventId": event_id, "eventRevision": rev, "recipientId": recipient.id, "quietDeferred": True},
+                        payload={
+                            "eventId": event_id, "eventRevision": rev, "title": doc.get("title") or doc.get("headline"),
+                            "headline": doc.get("headline") or doc.get("title"), "summary": (doc.get("summary") or "")[:1000],
+                            "recipientUserId": recipient.id, "channelId": channel.id, "ruleId": rule.id,
+                        },
+                    )
+                    db.add(delivery)
+                    db.flush()
+                    summary["deliveryIds"].append(delivery.id)
+                    summary["deferred"] += 1
+                    summary["scheduled"] += 1
+                    summary["externalScheduled"] += 1
+                    continue
                 key = f"digest:{rule.id}:{recipient.id}:{channel.id}:{local_day}:quiet"
                 digest = _find_digest(db, key)
                 item = {
@@ -473,6 +510,27 @@ def evaluate_rule_for_events(
             ).all()
             if len(today_alerts) >= daily_limit:
                 schedule_at = _next_morning(now, timezone_name)
+                if channel.kind != "in_app":
+                    delivery = Delivery(
+                        delivery_key=alert_key, rule_id=rule.id, channel_id=channel.id, recipient_user_id=recipient.id,
+                        event_id=event_id, event_revision_id=doc.get("eventRevisionId"), event_rev=rev,
+                        mode="event", kind="alert", state="scheduled", scheduled_for=schedule_at,
+                        created_at=now, updated_at=now, attempt_count=0,
+                        reason={"ruleId": rule.id, "ruleIds": [rule.id], "reasons": [{"ruleId": rule.id, "ruleName": rule.name, "matched": rule_reasons}], "eventId": event_id, "eventRevision": rev, "recipientId": recipient.id, "dailyLimitDeferred": True},
+                        payload={
+                            "eventId": event_id, "eventRevision": rev, "title": doc.get("title") or doc.get("headline"),
+                            "headline": doc.get("headline") or doc.get("title"), "summary": (doc.get("summary") or "")[:1000],
+                            "recipientUserId": recipient.id, "channelId": channel.id, "ruleId": rule.id,
+                        },
+                    )
+                    db.add(delivery)
+                    db.flush()
+                    summary["deliveryIds"].append(delivery.id)
+                    summary["digest"] += 1
+                    summary["scheduled"] += 1
+                    summary["externalScheduled"] += 1
+                    bump("daily_limit")
+                    continue
                 key = f"digest:{rule.id}:{recipient.id}:{channel.id}:{local_day}:limit"
                 digest = _find_digest(db, key)
                 item = {
@@ -506,7 +564,27 @@ def evaluate_rule_for_events(
                 bump("daily_limit")
                 continue
 
-            # Immediate in-app delivery.
+            # Immediate delivery: in-app is delivered locally; external channels are queued
+            # as pending deliveries for the worker adapter with pre-send reauthorization.
+            if channel.kind != "in_app":
+                delivery = Delivery(
+                    delivery_key=alert_key, rule_id=rule.id, channel_id=channel.id, recipient_user_id=recipient.id,
+                    event_id=event_id, event_revision_id=doc.get("eventRevisionId"), event_rev=rev,
+                    mode="event", kind="alert", state="pending", scheduled_for=now,
+                    created_at=now, updated_at=now, attempt_count=0,
+                    reason={"ruleId": rule.id, "ruleIds": [rule.id], "reasons": [{"ruleId": rule.id, "ruleName": rule.name, "matched": rule_reasons}], "eventId": event_id, "eventRevision": rev, "recipientId": recipient.id},
+                    payload={
+                        "eventId": event_id, "eventRevision": rev, "title": doc.get("title") or doc.get("headline"),
+                        "headline": doc.get("headline") or doc.get("title"), "summary": (doc.get("summary") or "")[:1000],
+                        "recipientUserId": recipient.id, "channelId": channel.id, "ruleId": rule.id,
+                    },
+                )
+                db.add(delivery)
+                db.flush()
+                summary["deliveryIds"].append(delivery.id)
+                summary["immediate"] += 1
+                summary["externalScheduled"] += 1
+                continue
             delivery = Delivery(
                 delivery_key=alert_key, rule_id=rule.id, channel_id=channel.id, recipient_user_id=recipient.id,
                 event_id=event_id, event_revision_id=doc.get("eventRevisionId"), event_rev=rev,

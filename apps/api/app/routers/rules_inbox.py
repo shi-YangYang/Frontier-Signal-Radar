@@ -56,7 +56,7 @@ from ..services import rules_engine, runtime_policy
 from ..services.rules_engine import RuleValidationError, validate_predicate
 
 router = APIRouter()
-RULE_KINDS = {"in_app", "webhook", "feishu", "wecom", "dingtalk", "email"}
+RULE_KINDS = {"in_app", "webhook", "feishu", "wecom", "dingtalk", "bark", "email"}
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 REASON_EXPLANATIONS = {
     "alreadySent": "相同事件修订已发送过，不重复提醒。",
@@ -498,7 +498,13 @@ def evaluate_rule(
         summary = delivery_service.evaluate_rule_for_events(db, rule, docs, now=now, actor_id=user.id, commit=False)
         audit_event(
             db, request, user, "rule.evaluate", "rule", rule.id, scope_id=rule.scope_id,
-            diff={k: summary.get(k) for k in ("matched", "immediate", "deferred", "digest", "suppressed", "deduplicated", "delivered", "scheduled")},
+            diff={
+                k: summary.get(k)
+                for k in (
+                    "matched", "immediate", "deferred", "digest", "suppressed", "deduplicated",
+                    "delivered", "scheduled", "externalScheduled", "externalSkipped",
+                )
+            },
         )
         db.commit()
         summary["evaluatedEvents"] = len(docs)

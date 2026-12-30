@@ -65,7 +65,7 @@ from app.models import (
     User,
 )
 from app.policy import can_read, readable_condition
-from app.services import ai, collect, delivery as delivery_service, rules_engine, runtime_policy
+from app.services import ai, channel_adapters, collect, delivery as delivery_service, rules_engine, runtime_policy
 
 logger = logging.getLogger("fsr.workers")
 
@@ -772,7 +772,9 @@ def evaluate_rules(*, now: Any = None) -> Dict[str, Any]:
     - 即时站内命中由服务生成 ``delivered`` Delivery、回执与 InboxItem；
     - 静默与每日限额超额合并为 ``scheduled`` 的 digest，到点由同一服务再次鉴权后生成汇总；
     - 多规则命中同一事件修订/收件人按唯一键合并 ``ruleIds``/``reasons``；
-    - 外部渠道不在评估器发送（计入 ``externalSkipped``），不伪造成功。
+    - 已启用、已审批且总开关开启的外部渠道会生成待发送 Delivery 交由
+      ``deliver_pending`` 通过真实适配器发送；不满足条件的记入 ``externalSkipped``。
+      评估器自身不发起网络请求，也不伪造成功。
 
     Worker 以规则所有者作为文档可见性主体（所有者为空/停用时跳过该规则），
     具体收件人由服务逐个 ``can_read`` 鉴权；事件限定在规则范围及其上下级范围、
@@ -793,6 +795,7 @@ def evaluate_rules(*, now: Any = None) -> Dict[str, Any]:
         "suppressed": 0,
         "deduplicated": 0,
         "externalSkipped": 0,
+        "externalScheduled": 0,
         "deliveredDigests": 0,
         "cancelledDigests": 0,
     }
@@ -859,6 +862,7 @@ def evaluate_rules(*, now: Any = None) -> Dict[str, Any]:
                             "scheduled",
                             "inboxCreated",
                             "externalSkipped",
+                            "externalScheduled",
                             "deliveredDigests",
                             "cancelledDigests",
                         )
@@ -914,6 +918,180 @@ def _finish_blocked(
     return state
 
 
+def _external_delivery_message(delivery: Delivery, event: Optional[Event], channel: Channel) -> Dict[str, Any]:
+    """Build the outbound message for an external channel.
+
+    Feishu/WeCom/DingTalk group bots cannot verify their members, so by default
+    they only receive a generic notice without the internal title or body
+    (service-boundaries §3.4). An approved channel may opt in explicitly with
+    ``config.includeContent=true``. Email, Bark and generic webhooks receive the
+    authorized delivery title/summary.
+    """
+    payload = dict(delivery.payload or {})
+    kind = str(getattr(channel, "kind", "") or "").strip().lower()
+    config = channel.config if isinstance(channel.config, dict) else {}
+    include_content = str(config.get("includeContent", "")).strip().lower() in ("1", "true", "yes", "on")
+    if kind in channel_adapters.GROUP_CHAT_KINDS and not include_content:
+        title = "前沿雷达通知"
+        text = "您有一条新的情报更新，请登录前沿雷达查看。"
+        author = ""
+        url = ""
+        source = "前沿雷达"
+    else:
+        title = str(payload.get("title") or payload.get("headline") or "").strip()
+        if not title:
+            title = (event.headline or event.title) if event is not None else "情报更新"
+        title = title[:500]
+        text = str(
+            payload.get("summary") or payload.get("text") or payload.get("body")
+            or ((event.summary or event.headline) if event is not None else "") or ""
+        )
+        author = str(payload.get("author") or "")
+        url = str(payload.get("url") or payload.get("eventUrl") or "")
+        source = str(payload.get("source") or "前沿雷达")
+    posted_at = payload.get("postedAt") or payload.get("posted_at")
+    if not posted_at and event is not None:
+        published = event.first_published_at or event.occurred_at
+        if published is not None:
+            posted_at = published.isoformat()
+    return {
+        "title": title,
+        "text": text[:4000],
+        "author": author[:120],
+        "url": url[:1000],
+        "postedAt": str(posted_at or ""),
+        "source": source[:120] or "前沿雷达",
+        "kind": delivery.kind,
+        "eventId": delivery.event_id,
+        "eventRevision": delivery.event_rev,
+        "deliveryId": delivery.id,
+        "ruleId": delivery.rule_id,
+    }
+
+
+_EXTERNAL_RECEIPT_KEYS = (
+    "channel", "providerCode", "httpStatus", "delivered", "acknowledged", "uncertain",
+    "businessError", "configError", "legacyPlaceholder", "messageId", "recipientCount",
+)
+
+
+def _external_receipt(
+    result: Any,
+    kind: str,
+    state: str,
+    attempts: int,
+    moment: datetime,
+    *,
+    retry_in_minutes: Optional[int] = None,
+) -> Dict[str, Any]:
+    source = result.receipt if isinstance(getattr(result, "receipt", None), dict) else {}
+    receipt: Dict[str, Any] = {
+        key: value for key, value in source.items()
+        if key in _EXTERNAL_RECEIPT_KEYS and isinstance(value, (str, int, float, bool, type(None)))
+    }
+    receipt.setdefault("channel", kind)
+    receipt.update({
+        "providerCode": getattr(result, "provider_code", None) or "channel_error",
+        "httpStatus": getattr(result, "http_status", None),
+        "reason": getattr(result, "provider_code", None) or "channel_error",
+        "state": state,
+        "attempt": attempts,
+        "retryable": bool(getattr(result, "retryable", False)),
+        "recordedAt": moment.isoformat(),
+    })
+    if retry_in_minutes is not None:
+        receipt["retryInMinutes"] = retry_in_minutes
+    return receipt
+
+
+def _deliver_external(
+    db: DBSession,
+    delivery: Delivery,
+    channel: Channel,
+    event: Optional[Event],
+    moment: datetime,
+) -> str:
+    """Send one external Delivery through the real adapter and persist its state."""
+    message = _external_delivery_message(delivery, event, channel)
+    try:
+        result = channel_adapters.send_external_channel(channel, message, db=db)
+    except Exception as exc:
+        # The adapter normally converts every failure into a result; keep the
+        # batch alive and be conservative if an unexpected exception escapes.
+        logger.warning("external delivery %s adapter raised %s", delivery.id, type(exc).__name__)
+        result = channel_adapters.ChannelResult(
+            status="unknown",
+            provider_code="adapter_error",
+            provider_message="渠道发送异常，投递结果未知。",
+            retryable=False,
+            http_status=None,
+            receipt={
+                "channel": str(channel.kind or ""),
+                "providerCode": "adapter_error",
+                "uncertain": True,
+                "acknowledged": False,
+            },
+        )
+
+    attempts = int(delivery.attempt_count or 0) + 1
+    delivery.attempt_count = attempts
+    delivery.updated_at = moment
+    kind = str(channel.kind or "")
+    code = str(getattr(result, "provider_code", None) or "channel_error")
+    retry_minutes: Optional[int] = None
+    receipt_source = result.receipt if isinstance(getattr(result, "receipt", None), dict) else {}
+
+    if result.status == "delivered":
+        delivery.state = "delivered"
+        delivery.delivered_at = moment
+        delivery.last_error = None
+        delivery.next_attempt_at = None
+        receipt = _external_receipt(result, kind, "delivered", attempts, moment)
+        receipt["deliveredAt"] = moment.isoformat()
+        db.add(DeliveryReceipt(
+            delivery_id=delivery.id, state="delivered", receipt=receipt,
+            created_at=moment, updated_at=moment,
+        ))
+        db.commit()
+        return "delivered"
+
+    if receipt_source.get("configError"):
+        state = "failed"
+        legacy = bool(receipt_source.get("legacyPlaceholder"))
+        delivery.last_error = "external_adapter_not_configured" if legacy else "channel_config_error"
+        delivery.next_attempt_at = None
+    elif code in ("external_delivery_disabled", "channel_disabled", "channel_not_approved"):
+        state = "failed"
+        delivery.last_error = "external_delivery_not_enabled" if code == "external_delivery_disabled" else code
+        delivery.next_attempt_at = None
+    elif result.status == "unknown":
+        state = "unknown"
+        delivery.last_error = code
+        delivery.next_attempt_at = None
+    elif result.status in ("retry_wait", "failed") and bool(getattr(result, "retryable", False)):
+        if attempts <= len(RETRY_DELAYS_MINUTES):
+            retry_minutes = RETRY_DELAYS_MINUTES[attempts - 1]
+            state = "retry_wait"
+            delivery.last_error = code
+            delivery.next_attempt_at = moment + timedelta(minutes=retry_minutes)
+        else:
+            state = "dead"
+            delivery.last_error = code
+            delivery.next_attempt_at = None
+    else:
+        state = "dead"
+        delivery.last_error = code
+        delivery.next_attempt_at = None
+    delivery.state = state
+    receipt = _external_receipt(result, kind, state, attempts, moment, retry_in_minutes=retry_minutes)
+    db.add(DeliveryReceipt(
+        delivery_id=delivery.id, state=state, receipt=receipt,
+        created_at=moment, updated_at=moment,
+    ))
+    db.commit()
+    return state
+
+
 def _deliver_one(db: DBSession, delivery: Delivery, moment: datetime) -> str:
     if delivery.state == "unknown":
         return "skipped_unknown"
@@ -928,7 +1106,8 @@ def _deliver_one(db: DBSession, delivery: Delivery, moment: datetime) -> str:
         return _finish_blocked(db, delivery, moment, "failed", "channel_not_found", count_attempt=False)
     is_in_app = channel is None or channel.kind == "in_app"
     if not is_in_app:
-        # 外部渠道：默认不发送，也尚未接入真实发送适配器；绝不伪造成功。
+        # 外部渠道：未启用/未审批/外部投递总开关关闭时不进入发送路径，
+        # 保持既有 failed 状态与错误码；真实发送由 _deliver_external 完成。
         if not runtime_policy.external_delivery_status(db)["enabled"]:
             code = "external_delivery_not_enabled"
         elif not channel.enabled:
@@ -936,8 +1115,9 @@ def _deliver_one(db: DBSession, delivery: Delivery, moment: datetime) -> str:
         elif not channel.approved:
             code = "channel_not_approved"
         else:
-            code = "external_adapter_not_configured"
-        return _finish_blocked(db, delivery, moment, "failed", code)
+            code = None
+        if code:
+            return _finish_blocked(db, delivery, moment, "failed", code)
 
     recipient_id = delivery.recipient_user_id
     if not recipient_id:
@@ -965,6 +1145,9 @@ def _deliver_one(db: DBSession, delivery: Delivery, moment: datetime) -> str:
             object_id=event.id,
         ):
             return _finish_blocked(db, delivery, moment, "cancelled", "recipient_no_longer_authorized", count_attempt=False)
+
+    if not is_in_app:
+        return _deliver_external(db, delivery, channel, event, moment)
 
     payload = dict(delivery.payload or {})
     title = str(payload.get("title") or "").strip()
@@ -1071,6 +1254,7 @@ def deliver_pending(limit: int = 50, *, now: Any = None) -> Dict[str, Any]:
         "cancelled": 0,
         "retryWait": 0,
         "dead": 0,
+        "unknown": 0,
         "skipped": 0,
     }
     db = app_db.SessionLocal()
@@ -1113,6 +1297,12 @@ def deliver_pending(limit: int = 50, *, now: Any = None) -> Dict[str, Any]:
             outcome = _deliver_one(db, delivery, moment)
             if outcome == "delivered":
                 counts["delivered"] += 1
+            elif outcome == "retry_wait":
+                counts["retryWait"] += 1
+            elif outcome == "unknown":
+                counts["unknown"] += 1
+            elif outcome == "dead":
+                counts["dead"] += 1
             elif outcome in ("failed", "cancelled"):
                 counts[outcome] += 1
             else:

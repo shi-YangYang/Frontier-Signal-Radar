@@ -89,12 +89,12 @@ from ..serializers import (
     review_dict,
     safe_channel_dict,
 )
-from ..services import ai, model_gateway, runtime_policy, scoring
+from ..services import ai, channel_adapters, model_gateway, runtime_policy, scoring
 
 router = APIRouter()
 REVIEW_KINDS = {"merge", "split", "correction", "retraction", "entity", "profile", "report", "other"}
 REVIEW_DECISIONS = {"approved", "rejected"}
-CHANNEL_KINDS = {"in_app", "webhook", "feishu", "wecom", "dingtalk", "email"}
+CHANNEL_KINDS = {"in_app", "webhook", "feishu", "wecom", "dingtalk", "bark", "email"}
 POLICY_DEFAULTS = runtime_policy.POLICY_DEFAULTS
 ops_dependency = require_global_role("admin", "auditor")
 
@@ -1158,6 +1158,51 @@ def _mask_ref(ref: Optional[str]) -> Optional[str]:
     return ("****" + tail) if tail else "****"
 
 
+_CHANNEL_SECRET_KEY_PARTS = (
+    "secret", "token", "password", "passwd", "passphrase", "webhook", "authorization",
+    "cookie", "apikey", "api_key", "credential", "private_key", "bearer", "auth_header",
+)
+
+
+def _channel_value_is_sensitive(value: str) -> bool:
+    text = value.strip()
+    return "://" in text or text.lower().startswith(("env:", "dsh:", "file:"))
+
+
+def _redact_channel_config(value: Any, depth: int = 0) -> Any:
+    """Recursively redact webhook URLs, credential references and secret-like keys."""
+    if depth > 6:
+        return "[truncated]"
+    if isinstance(value, dict):
+        out: Dict[str, Any] = {}
+        for key, item in value.items():
+            low = str(key).lower()
+            if (
+                low.endswith("ref")
+                or low in ("pass", "pwd")
+                or low.endswith("pass")
+                or any(part in low for part in _CHANNEL_SECRET_KEY_PARTS)
+            ):
+                out[key] = "[redacted]"
+            elif isinstance(item, str) and _channel_value_is_sensitive(item):
+                out[key] = "[redacted]"
+            else:
+                out[key] = _redact_channel_config(item, depth + 1)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [_redact_channel_config(item, depth + 1) for item in list(value)[:50]]
+    if isinstance(value, str) and _channel_value_is_sensitive(value):
+        return "[redacted]"
+    return value
+
+
+def _public_channel(channel: Channel) -> dict:
+    """Keep the existing public channel fields while redacting config at every depth."""
+    out = safe_channel_dict(channel)
+    out["config"] = _redact_channel_config(channel.config if isinstance(channel.config, dict) else {})
+    return out
+
+
 def _configured_models(db: DBSession) -> tuple:
     setting = db.scalar(select(AppSetting).where(AppSetting.key == "models"))
     items = []
@@ -1278,7 +1323,7 @@ def patch_policies(
 @router.get("/admin/channels")
 def list_channels(request: Request, user=Depends(require_global_role("admin")), db: DBSession = Depends(get_db)):
     rows = db.scalars(select(Channel).order_by(Channel.created_at.asc())).all()
-    return wrap({"items": [safe_channel_dict(c) for c in rows], "total": len(rows)}, request)
+    return wrap({"items": [_public_channel(c) for c in rows], "total": len(rows)}, request)
 
 
 @router.post("/admin/channels")
@@ -1315,12 +1360,80 @@ def create_channel(
         db.flush()
         audit_event(db, request, user, "admin.channel.create", "channel", channel.id, scope_id=scope_id, diff={"kind": kind, "enabled": enabled, "approved": approved, "external": is_external})
         db.commit()
-        out = safe_channel_dict(channel)
+        out = _public_channel(channel)
         if is_external:
             out["note"] = "外部渠道默认未启用且未审批，不会执行真实外发。"
         return wrap(out, request), 201
 
     return idempotent(db, user, request, "admin.channel.create", data, handler)
+
+
+@router.patch("/admin/channels/{channel_id}")
+def update_channel(
+    channel_id: str,
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(require_global_role("admin")),
+    db: DBSession = Depends(get_db),
+):
+    channel = found_or_404(db.get(Channel, channel_id))
+    data = body_dict(payload)
+    if not data:
+        raise validation_error("body", "没有可更新的字段。", "empty")
+    before = {"name": channel.name, "enabled": channel.enabled, "approved": channel.approved}
+
+    def handler():
+        changed = []
+        if "name" in data:
+            channel.name = require_text(data, "name", "渠道名称", 120)
+            changed.append("name")
+        if "enabled" in data:
+            new_enabled = parse_bool(data.get("enabled"), channel.enabled)
+            if channel.kind != "in_app" and new_enabled and not channel.approved:
+                raise ApiError(409, "CHANNEL_NOT_APPROVED", "外部渠道必须先审批后才能启用。")
+            channel.enabled = new_enabled
+            changed.append("enabled")
+        if "approved" in data:
+            if channel.kind == "in_app":
+                raise validation_error("approved", "站内渠道无需审批。", "invalid")
+            new_approved = parse_bool(data.get("approved"), channel.approved)
+            channel.approved = new_approved
+            if not new_approved:
+                channel.enabled = False
+            changed.append("approved")
+        if "config" in data:
+            config = data.get("config")
+            if not isinstance(config, dict):
+                raise validation_error("config", "config 必须是对象。", "type_error")
+            channel.config = config
+            changed.append("config")
+        if "credentialRef" in data or "credential_ref" in data:
+            ref = pick(data, "credentialRef", "credential_ref")
+            if ref is not None and not isinstance(ref, str):
+                raise validation_error("credentialRef", "credentialRef 必须是字符串。", "type_error")
+            channel.credential_ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
+            changed.append("credentialRef")
+        if "configRef" in data or "config_ref" in data:
+            ref = pick(data, "configRef", "config_ref")
+            if ref is not None and not isinstance(ref, str):
+                raise validation_error("configRef", "configRef 必须是字符串。", "type_error")
+            channel.config_ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
+            changed.append("configRef")
+        if not changed:
+            raise validation_error("body", "没有可更新的字段。", "empty")
+        channel.updated_at = utcnow()
+        audit_event(
+            db, request, user, "admin.channel.update", "channel", channel.id, scope_id=channel.scope_id,
+            diff={
+                "changed": changed, "before": before,
+                "after": {"name": channel.name, "enabled": channel.enabled, "approved": channel.approved},
+                "kind": channel.kind,
+            },
+        )
+        db.commit()
+        return wrap(_public_channel(channel), request), 200
+
+    return idempotent(db, user, request, "admin.channel.update", data, handler)
 
 
 @router.post("/admin/channels/{channel_id}/test")
@@ -1335,32 +1448,115 @@ def test_channel(
     now = utcnow()
     if channel.kind == "in_app":
         receipt = {"state": "delivered", "mock": True, "channel": "in_app", "channelName": channel.name, "testedAt": now.isoformat()}
-    else:
-        if not channel.approved or not channel.enabled:
-            raise ApiError(403, "CHANNEL_NOT_APPROVED", "外部渠道未启用或未审批，未执行外发测试。")
-        delivery_status = runtime_policy.external_delivery_status(db)
-        if not delivery_status["enabled"]:
-            if not delivery_status["envEnabled"] and not delivery_status["policyEnabled"]:
-                reason = "部署配置与运行时策略均未开启"
-            elif not delivery_status["envEnabled"]:
-                reason = "部署配置 FSR_EXTERNAL_DELIVERY_ENABLED 未开启"
-            else:
-                reason = "运行时策略 externalDeliveryEnabled 未开启"
-            raise ApiError(
-                503,
-                "EXTERNAL_DELIVERY_DISABLED",
-                f"外部投递未生效（{reason}），未执行外发测试。",
-                policyEnabled=delivery_status["policyEnabled"],
-                envEnabled=delivery_status["envEnabled"],
-            )
+        audit_event(db, request, user, "admin.channel.test", "channel", channel.id, scope_id=channel.scope_id, diff={"kind": channel.kind, "mock": True, "noExternalRequest": True})
+        db.commit()
+        return wrap({"channelId": channel.id, "kind": channel.kind, "receipt": receipt, "testedAt": now.isoformat(), "mock": True, "noExternalRequest": True}, request)
+
+    if not channel.approved or not channel.enabled:
+        raise ApiError(403, "CHANNEL_NOT_APPROVED", "外部渠道未启用或未审批，未执行外发测试。")
+    delivery_status = runtime_policy.external_delivery_status(db)
+    if not delivery_status["enabled"]:
+        if not delivery_status["envEnabled"] and not delivery_status["policyEnabled"]:
+            reason = "部署配置与运行时策略均未开启"
+        elif not delivery_status["envEnabled"]:
+            reason = "部署配置 FSR_EXTERNAL_DELIVERY_ENABLED 未开启"
+        else:
+            reason = "运行时策略 externalDeliveryEnabled 未开启"
         raise ApiError(
             503,
-            "EXTERNAL_ADAPTER_NOT_CONFIGURED",
-            "尚未接入真实外部发送适配器，未发起外发测试。",
+            "EXTERNAL_DELIVERY_DISABLED",
+            f"外部投递未生效（{reason}），未执行外发测试。",
+            policyEnabled=delivery_status["policyEnabled"],
+            envEnabled=delivery_status["envEnabled"],
         )
-    audit_event(db, request, user, "admin.channel.test", "channel", channel.id, scope_id=channel.scope_id, diff={"kind": channel.kind, "mock": True, "noExternalRequest": True})
+
+    test_message = {
+        "title": f"渠道测试：{channel.name}"[:300],
+        "text": "这是一条来自 Frontier-Signal-Radar 的渠道连通性测试消息。",
+        "author": getattr(user, "display_name", "") or "",
+        "source": "前沿雷达",
+        "postedAt": now.isoformat(),
+        "kind": "test",
+        "test": True,
+    }
+    result = channel_adapters.send_external_channel(channel, test_message, db=db)
+    tested_at = utcnow().isoformat()
+    result_payload = result.to_dict()
+    receipt_payload = dict(result.receipt or {})
+    receipt_payload["state"] = result.status
+    result_payload["receipt"] = dict(receipt_payload)
+    safe_diff = {
+        "kind": channel.kind,
+        "status": result.status,
+        "providerCode": result.provider_code,
+        "httpStatus": result.http_status,
+        "retryable": bool(result.retryable),
+        "mock": False,
+        "noExternalRequest": False,
+        "test": True,
+    }
+    audit_event(
+        db, request, user, "admin.channel.test", "channel", channel.id, scope_id=channel.scope_id,
+        diff=safe_diff, result="ok" if result.status == "delivered" else "failed",
+    )
     db.commit()
-    return wrap({"channelId": channel.id, "kind": channel.kind, "receipt": receipt, "testedAt": now.isoformat(), "mock": True, "noExternalRequest": True}, request)
+
+    if result.status == "delivered":
+        return wrap({
+            "channelId": channel.id,
+            "kind": channel.kind,
+            "status": result.status,
+            "providerCode": result.provider_code,
+            "providerMessage": result.provider_message,
+            "retryable": bool(result.retryable),
+            "httpStatus": result.http_status,
+            "receipt": receipt_payload,
+            "testedAt": tested_at,
+            "mock": False,
+            "noExternalRequest": False,
+            "test": True,
+        }, request)
+
+    if result.receipt.get("configError"):
+        if result.receipt.get("legacyPlaceholder"):
+            # Backwards-compatible contract for the seeded placeholder channel
+            # (chn-external-sample): it has no real endpoint and is reported as
+            # "adapter not configured", never as a successful test.
+            raise ApiError(
+                503,
+                "EXTERNAL_ADAPTER_NOT_CONFIGURED",
+                "尚未配置真实外部发送适配器（缺少 Webhook 地址或凭据），未发起外发测试。",
+            )
+        detail = result.provider_message or "渠道配置不完整或无效。"
+        raise ApiError(
+            422,
+            "CHANNEL_CONFIG_INVALID",
+            f"渠道配置无效：{detail}",
+            [{"field": "config", "message": detail, "code": result.provider_code}],
+        )
+    if result.status == "retry_wait":
+        raise ApiError(
+            503,
+            "CHANNEL_TEST_RETRY_WAIT",
+            f"渠道测试遇到暂时性失败：{result.provider_message or '稍后重试。'}",
+            retryable=True,
+            result=result_payload,
+        )
+    if result.status == "unknown":
+        raise ApiError(
+            504,
+            "CHANNEL_TEST_RESULT_UNKNOWN",
+            "渠道测试结果未知，请先核对渠道回执，不要盲目重发。",
+            retryable=False,
+            result=result_payload,
+        )
+    raise ApiError(
+        502,
+        "CHANNEL_TEST_FAILED",
+        f"渠道测试发送失败：{result.provider_message or '渠道未确认接收。'}",
+        retryable=bool(result.retryable),
+        result=result_payload,
+    )
 
 
 @router.get("/admin/models")
