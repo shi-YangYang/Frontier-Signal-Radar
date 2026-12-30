@@ -60,7 +60,7 @@ Web 控制台 SQLite 配置 > .env 默认值 > 空值
 
 ### X 数据源
 
-默认使用浏览器模式，通过 Playwright 访问公开页面；也可以在管理台 `X 数据源` 或 `.env` 切换到付费 API 模式。
+默认使用浏览器模式，通过 Playwright 访问公开页面。`X_SOURCE_MODE=browser|api` 只能通过 `.env` 配置，修改后需重启服务生效；管理台只读展示当前模式，不提供切换入口。
 
 ```dotenv
 # 浏览器模式（默认）
@@ -73,7 +73,9 @@ X_API_BASE_URL=https://api.x.com
 X_API_BEARER_TOKEN=replace-with-real-token
 ```
 
-`/settings` → `X 数据源` 提供匿名抓取测试、登录态检查和打开 X 登录窗口。Linux 纯终端服务器无法直接弹出可见 Chrome 窗口，可改用代理、VNC/远程桌面，或迁移已登录的浏览器 profile。浏览器模式会把登录态保存在 `.x-browser-public-profile/`，请勿提交该目录。
+`/settings` → `X 数据源` 显示当前模式、浏览器入口、浏览器档案目录与代理预览/来源等只读运行摘要，提供浏览器代理配置/清除与匿名抓取测试。浏览器代理保存到 SQLite 后覆盖 `.env` 默认值，清空后回退 `.env`；匿名抓取测试仅在浏览器模式下可用，使用临时 profile 访问指定公开账号，不使用账号密码。
+
+浏览器模式使用相关 profile 目录（默认 `.x-browser-public-profile/`，可通过 `X_BROWSER_USER_DATA_DIR` 覆盖）持久化运行数据，请勿提交该目录。
 
 ### RSS 代理
 

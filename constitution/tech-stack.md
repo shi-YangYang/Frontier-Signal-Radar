@@ -17,7 +17,7 @@
 | 后端框架 | Fastify 5 + @fastify/static |
 | 数据库 | SQLite，通过 Prisma 6.19.3 访问（schema：`prisma/schema.prisma`） |
 | 浏览器抓取 | Playwright Chromium ^1.59（持久化 profile） |
-| 前端 | Vue 3.5 + vue-router 5 + Vite 8 + vue-tsc |
+| 前端 | Vue 3.5 + vue-router 5 + Vite 8 + vue-tsc + Element Plus 2.14.10 |
 | 日志 | 项目内 `src/lib/logger` |
 | HTTP 客户端 | 项目内 `src/lib/http`；RSS 代理使用 undici |
 | RSS/Atom 解析 | fast-xml-parser ^5.11 |
@@ -60,7 +60,7 @@
 | `npm run build` | 后端 tsc + 前端 Vite 构建 |
 | `npm run typecheck` | 后端 + 前端类型检查 |
 | `npm run smoke:e2e` | 本地端到端冒烟（不访问真实 X / 飞书） |
-| `npm run test:wechat-bind` | 微信绑定并发回归测试（若脚本存在） |
+| `npx tsx scripts/wechat-bind-concurrency.test.ts` | 微信绑定并发回归测试（当前基线存在失败，与 spec-032 改动无关） |
 | `npm run prisma:generate` | 生成 Prisma Client |
 | `npm run prisma:migrate:deploy` | 执行数据库迁移 |
 | `npm start` | 生产启动（`dist/server/main.js`） |
@@ -72,7 +72,7 @@
 | --- | --- |
 | 单元/集成测试框架 | 未引入通用测试框架；现有独立脚本式测试 |
 | 端到端冒烟 | `scripts/smoke-e2e.ts`（`npm run smoke:e2e`） |
-| 微信绑定并发测试 | `scripts/wechat-bind-concurrency.test.ts`（经 tsx 运行） |
+| 微信绑定并发测试 | `scripts/wechat-bind-concurrency.test.ts`（经 tsx 运行；当前基线存在失败，与 spec-032 改动无关） |
 | Lint / Format | 未配置，仅做类型检查 |
 | CI | `.github/workflows/ci.yml`：PR 到 `master`/`main` 时 `npm ci`、Prisma Client 生成、类型检查、构建、冒烟测试 |
 | CD | `.github/workflows/cd.yml`：手动触发，构建/推送 GHCR 镜像并部署到服务器（可选运行检查） |
@@ -96,4 +96,4 @@
 - 密钥、Token、Webhook、浏览器 profile 不写入日志、不提交 Git
 - 不引入 Redis 等核心运行强依赖；Redis 仅用于 `/ready`
 - 业务代码目录一经确定，不得擅自迁移或重命名
-- 前端必须使用第三方组件库；当前使用自建组件，spec-032 将接入 Element Plus（见决策记录）
+- 前端使用第三方组件库 Element Plus 2.14.10；弹窗、选择、分页、空态、状态徽标与操作反馈基于其二次封装（见决策记录）
