@@ -73,9 +73,9 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
     assert all(item["provider"] in {"rss", "json_api", "web_diff", "manual"} for item in data["sources"])
     assert {item["channel"] for item in data["sources"]} == {"ai_dev", "hardtech", "product_business", "industry"}
     templates = source_catalog.load_industry_templates()
-    assert set(templates["channels"]) == {"ai_dev", "hardtech", "product_business", "my_industry"}
+    assert set(templates["channels"]) == {"ai_dev", "hardtech", "product_business", "industry"}
     assert all(item["channel"] in templates["channels"] for item in data["sources"])
-    assert any(t.get("urlTemplate", "").startswith("https://news.google.com/rss/") for t in templates["channels"]["my_industry"]["queryTemplates"])
+    assert any(t.get("urlTemplate", "").startswith("https://news.google.com/rss/") for t in templates["channels"]["industry"]["queryTemplates"])
 
     baseline = len(session.scalars(select(Source).where(Source.scope_id == "company")).all())
     dry = source_catalog.import_catalog(session, scope_id="company", dry_run=True)

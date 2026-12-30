@@ -4,12 +4,36 @@
   "channels": {
     "ai_dev": {
       "label": "人工智能与开发工具",
-      "subcategories": ["models", "agents", "multimodal", "frameworks", "opensource", "evals", "research", "engineering", "news", "community", "hardware"],
+      "subcategories": [
+        "models",
+        "agents",
+        "multimodal",
+        "frameworks",
+        "opensource",
+        "evals",
+        "research",
+        "engineering",
+        "news",
+        "community",
+        "hardware"
+      ],
       "featuredSourceIds": [
-        "openai-news", "google-deepmind-blog", "google-ai-blog", "huggingface-blog",
-        "arxiv-cs-ai", "arxiv-cs-cl", "arxiv-cs-lg", "arxiv-cs-cv", "hf-daily-papers",
-        "github-vllm-releases", "github-transformers-releases", "github-search-llm",
-        "github-search-agents", "hn-ai-stories", "simonwillison", "latent-space"
+        "openai-news",
+        "google-deepmind-blog",
+        "google-ai-blog",
+        "huggingface-blog",
+        "arxiv-cs-ai",
+        "arxiv-cs-cl",
+        "arxiv-cs-lg",
+        "arxiv-cs-cv",
+        "hf-daily-papers",
+        "github-vllm-releases",
+        "github-transformers-releases",
+        "github-search-llm",
+        "github-search-agents",
+        "hn-ai-stories",
+        "simonwillison",
+        "latent-space"
       ],
       "queryTemplates": [
         {
@@ -31,12 +55,36 @@
     },
     "hardtech": {
       "label": "硬科技与前沿科学",
-      "subcategories": ["robotics", "chips", "quantum", "energy", "aerospace", "biotech", "science"],
+      "subcategories": [
+        "robotics",
+        "chips",
+        "quantum",
+        "energy",
+        "aerospace",
+        "biotech",
+        "science"
+      ],
       "featuredSourceIds": [
-        "ieee-robotics", "robot-report", "arxiv-cs-ro", "semiengineering", "eetimes",
-        "tomshardware", "arxiv-cs-ar", "quantum-computing-report", "arxiv-quant-ph",
-        "quanta", "phys-org", "nature", "nature-biotech", "cleantechnica", "electrek",
-        "nasa", "spacenews", "stat-biotech", "endpoints", "arxiv-q-bio"
+        "ieee-robotics",
+        "robot-report",
+        "arxiv-cs-ro",
+        "semiengineering",
+        "eetimes",
+        "tomshardware",
+        "arxiv-cs-ar",
+        "quantum-computing-report",
+        "arxiv-quant-ph",
+        "quanta",
+        "phys-org",
+        "nature",
+        "nature-biotech",
+        "cleantechnica",
+        "electrek",
+        "nasa",
+        "spacenews",
+        "stat-biotech",
+        "endpoints",
+        "arxiv-q-bio"
       ],
       "queryTemplates": [
         {
@@ -59,11 +107,31 @@
     },
     "product_business": {
       "label": "产品与商业",
-      "subcategories": ["product", "pricing", "funding", "partnerships", "ma", "strategy", "hiring", "business"],
+      "subcategories": [
+        "product",
+        "pricing",
+        "funding",
+        "partnerships",
+        "ma",
+        "strategy",
+        "hiring",
+        "business"
+      ],
       "featuredSourceIds": [
-        "product-hunt", "crunchbase-news", "techcrunch-venture", "eu-startups",
-        "the-decoder", "semafor", "pr-newswire", "remoteok", "remotive", "arbeitnow",
-        "greenhouse-anthropic", "openai-pricing", "anthropic-pricing", "36kr"
+        "product-hunt",
+        "crunchbase-news",
+        "techcrunch-venture",
+        "eu-startups",
+        "the-decoder",
+        "semafor",
+        "pr-newswire",
+        "remoteok",
+        "remotive",
+        "arbeitnow",
+        "greenhouse-anthropic",
+        "openai-pricing",
+        "anthropic-pricing",
+        "36kr"
       ],
       "queryTemplates": [
         {
@@ -84,17 +152,73 @@
         }
       ]
     },
-    "my_industry": {
+    "industry": {
       "label": "我的行业（可编辑模板）",
-      "subcategories": ["custom", "policy", "robotics", "semiconductor", "quantum", "energy", "aerospace", "biotech"],
+      "subcategories": [
+        "custom",
+        "policy",
+        "robotics",
+        "semiconductor",
+        "quantum",
+        "energy",
+        "aerospace",
+        "biotech"
+      ],
       "editableFields": [
-        {"key": "industry", "label": "行业名称", "example": "人形机器人"},
-        {"key": "keywords", "label": "包含词", "example": ["人形机器人", "具身智能", "harmonic drive"]},
-        {"key": "excludeKeywords", "label": "排除词", "example": ["招聘广告", "课程推广"]},
-        {"key": "companies", "label": "关注公司", "example": ["公司A", "公司B"]},
-        {"key": "products", "label": "关注产品", "example": ["产品X"]},
-        {"key": "regions", "label": "地区", "example": ["CN", "US", "EU"]},
-        {"key": "languages", "label": "语言", "example": ["zh-CN", "en"]}
+        {
+          "key": "industry",
+          "label": "行业名称",
+          "example": "人形机器人"
+        },
+        {
+          "key": "keywords",
+          "label": "包含词",
+          "example": [
+            "人形机器人",
+            "具身智能",
+            "harmonic drive"
+          ]
+        },
+        {
+          "key": "excludeKeywords",
+          "label": "排除词",
+          "example": [
+            "招聘广告",
+            "课程推广"
+          ]
+        },
+        {
+          "key": "companies",
+          "label": "关注公司",
+          "example": [
+            "公司A",
+            "公司B"
+          ]
+        },
+        {
+          "key": "products",
+          "label": "关注产品",
+          "example": [
+            "产品X"
+          ]
+        },
+        {
+          "key": "regions",
+          "label": "地区",
+          "example": [
+            "CN",
+            "US",
+            "EU"
+          ]
+        },
+        {
+          "key": "languages",
+          "label": "语言",
+          "example": [
+            "zh-CN",
+            "en"
+          ]
+        }
       ],
       "queryTemplates": [
         {
@@ -127,12 +251,41 @@
         }
       ],
       "starterKeywordPacks": {
-        "robotics": ["humanoid robot", "embodied AI", "actuator", "robotics funding"],
-        "semiconductor": ["advanced packaging", "HBM", "chiplet", "EUV", "semiconductor export control"],
-        "quantum": ["quantum error correction", "logical qubit", "quantum advantage"],
-        "energy": ["solid-state battery", "grid storage", "nuclear SMR", "perovskite solar"],
-        "aerospace": ["reusable rocket", "satellite constellation", "deep space"],
-        "biotech": ["AI drug discovery", "cell therapy", "clinical trial", "gene editing"]
+        "robotics": [
+          "humanoid robot",
+          "embodied AI",
+          "actuator",
+          "robotics funding"
+        ],
+        "semiconductor": [
+          "advanced packaging",
+          "HBM",
+          "chiplet",
+          "EUV",
+          "semiconductor export control"
+        ],
+        "quantum": [
+          "quantum error correction",
+          "logical qubit",
+          "quantum advantage"
+        ],
+        "energy": [
+          "solid-state battery",
+          "grid storage",
+          "nuclear SMR",
+          "perovskite solar"
+        ],
+        "aerospace": [
+          "reusable rocket",
+          "satellite constellation",
+          "deep space"
+        ],
+        "biotech": [
+          "AI drug discovery",
+          "cell therapy",
+          "clinical trial",
+          "gene editing"
+        ]
       }
     }
   }
