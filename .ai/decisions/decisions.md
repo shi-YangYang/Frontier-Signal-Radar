@@ -1,78 +1,55 @@
 # Decisions
 
-本文件汇总项目的长期重要决策。每条按主题保留结论、关键约束与影响；更详细的历史讨论见引入本文件前的 Git 历史。新增重要决策直接补入对应主题。
+本文件记录重建后项目的重要决策。重建前「消息雷达」产品的决策已由 `spec-001-fsr-platform` 取代，原始内容保留在 Git 历史中。
 
-## 1. 订阅源统一模型与 RSS 稳定 ID
-
-- `watch_accounts` 统一承载 X 账号与 RSS 源：`source_type`（`x` / `rss`，默认 `x`）+ 可空 `x_username` + 可空 `source_url`；RSS 以 `(source_type, source_url)` 唯一，X 以 `x_username` 唯一，从而复用基线、增量、去重、入库与投递链路。
-- 轮询通过 `SourceProviderRegistry` 按 `source_type` 选择 provider，`SourceDescriptor` 承载 `sourceType / sourceUrl / xUsername / xUserId`。
-- RSS 帖子沿用 `x_posts_raw.x_post_id`：稳定 ID 为「发布时间毫秒（16 位补零）+ guid/link 哈希（8 位）」纯数字，可直接与 X 数字 ID 做 BigInt 游标比较；代价是不同平台 ID 在同一字段混存。
-- 帖子去重使用独立 `dedupe_key`（RSS 为 feed URL + guid/link 的 sha256 前缀，X 留空），缺日期条目不再依赖合成时间 ID 判重；命中去重键的条目跳过 upsert 与投递事件。
-- RSS 抓取代理使用 `undici` 的 `ProxyAgent`（全局 fetch 与外部 undici dispatcher 不兼容），仅支持 `http://` / `https://`；配置为 `RSS_PROXY_URL` 与 Web 控制台 `source.rss.proxyUrl`（运行时优先）。
-- RSS 解析使用 `fast-xml-parser`，仅使用 feed 提供的 title / description / content，不抓取全文。
-- 来源预设（YouTube / Reddit / arXiv / Hacker News / Product Hunt）统一转换为标准 feed URL 后按 RSS 源入库；YouTube 频道解析在服务端完成并复用 RSS 代理。
-- GitHub 分三种形态：热门仓库使用独立 `source_type='github'`（服务端解析 Trending 页面），仓库发布与用户动态使用 GitHub 原生 Atom 按 `rss` 接入。
-- 榜单型源（GitHub Trending、HF Daily Papers）使用 `SourceProvider.firstRunBaseline='all'`：首轮全量入库但不创建投递事件，之后只有新进入榜单的条目才投递。
-- 订阅规则只控制投递：存储于 `app_settings` 的 `subscription.rules`，命中任一启用规则才创建投递事件；无启用规则时全量投递，排除词优先，包含词支持 any / all。
-- 初始化后不自动添加监听源；内置来源清单仅作为种子数据，在管理端一键添加，已存在源自动跳过。
-
-## 2. X 浏览器数据源外部约束
-
-- 无头 Chromium 的 `HeadlessChrome` 标识出现在 UA 与 Client Hints 时，x.com 返回 403；只伪造 `navigator.userAgent` 无效，必须通过 CDP `Emulation.setUserAgentOverride`（含 `userAgentMetadata`）同时覆盖 Client Hints。`navigator.webdriver` 仍为 `true`，X 目前未据此拦截；若策略升级，可能需要进一步伪装或退回有头模式。
-- x.com 新前端已移除全部 `data-testid`，帖子也没有 `<time datetime>`；解析器基于 `article`、`/status/` 链接与 `[dir="auto"]` 文本块，时间从本地化日期文本近似转换，无法识别时回退为抓取时刻。
-- 长帖折叠为 “Show more / 显示更多”，抓取时自动点击展开；链接缩略显示用锚点 href 还原完整地址。已入库帖子不回溯，只影响新入库内容。
-- 匿名访问只展示部分帖子；需要完整时间线时，在 `/settings → X 数据源 → 打开 X 登录窗口` 登录一次，复用 `.x-browser-public-profile` 持久化 profile。
-- 无可用投递目标时轮询照常执行：帖子入库供 `/posts` 查看，不创建投递事件；之后配置投递目标只推送新帖，不补发历史。
-
-## 3. AGENTS 规范升级与分支适配
-
-- 采用新版 `AGENTS.md`，保留本项目显式配置：`project_mode: EXISTING`、`business_code_dir: src, web/admin`、`multi_agent: true`。
-- 通用模板默认主分支为 `main`，本项目按仓库实际统一为 `master`，PR 流程为 `dev → master`；避免 Agent 执行不存在的 `origin/main` 同步命令。
-- 接入 `.ai/rules/web-design.md`，作为 Web 界面文案、信息密度与语言一致性的项目规则。
-- `spec-022`～`spec-031` 的验收记录为追溯补记，明确标注其非原始实施时点的独立验收；未执行的检查如实保留。
-- 若未来仓库主分支正式改为 `main`，需同步更新 `AGENTS.md`、README、CI/CD 与远端配置。
-
-## 4. 历史 Spec 归档
-
-- 历史 Spec 收敛为 `specs/history.md`：30 个已完成 Spec 各保留一句话摘要，按基础链路、微信与用户端、近期迭代分组。
-- 删除 `specs/spec-*` 目录；保留 `specs/README.md`、`specs/_template/` 与新 Spec 按目录创建的约定。
-- 详细 `spec.md` / `plan.md` / `acceptance.md` 以归档前的 Git 历史为准；`spec-015` 为历史跳号，无对应目录。
-- 后续新增 Spec 仍按 `spec-XXX-short-name/` 创建，完成后将一句话摘要补入 `history.md`。
-
-## 5. 决策记录归档
-
-- 决策记录收敛为本文件；原按主题拆分的决策文件删除，详细讨论以归档前的 Git 历史为准。
-- 新增重要决策直接补入本文件对应主题；涉及架构、数据模型、API、第三方服务、业务规则或兼容策略时，仍需按 `AGENTS.md` 第 10 节留痕。
-
-## 6. 规范驱动重构（spec-032）
+## 1. 从空白工程重建 Frontier-Signal-Radar（2026-12-30）
 
 ### Context
 
-用户要求基于新版 `AGENTS.md` 与六份专项规范（project-setup / spec-workflow / git-workflow / readme-writing / frontend-design / backend-design）重构项目，并要求每完成一部分提交一次。现状为：旧版 `AGENTS.md`、仅有 `web-design.md` 一条规则；`admin-controller.ts` 约 3400 行且承担大量业务写入；多处跨表写入缺少事务边界；前端完全自建组件与样式，没有第三方组件库；README 仅有中文且不含语言切换与指向事实来源的徽章。
+用户提供《Frontier-Signal-Radar｜企业内部 AI 前沿情报平台 完整产品设计与开发任务书》（712 行），并明确：
+- 前端改为 React 并基于 beui 开发；
+- 项目内容做大的重构与调整，按任务书重新做；
+- 不是对旧「消息雷达」做适配，而是从空白工程重新创建；
+- 产品不一定面向企业内网，后续会部署，不强制对标企业内用户；
+- 每完成一部分提交一次（沿用本任务已授权的 commit 边界，不 push）。
+
+旧项目（Fastify/Prisma/SQLite + Vue 3/Element Plus + 微信桥/消息雷达）与任务书的产品目标、角色模型、数据模型、页面结构和技术栈均不同。
 
 ### Decision
 
-- **Agent 结构**：采用新版 `AGENTS.md`，原样引入六份专项规范至 `.ai/rules/`；按项目事实将 `git-workflow.md` 中默认主分支 `main` 适配为 `master`（保留 `web-design.md`）。项目模式保持 `EXISTING`，业务代码目录保持 `src`、`web/admin`，不迁移既有目录。
-- **文档**：更新 `constitution/`、决策记录与 Spec；README 按 `readme-writing.md` 重写为英文 `README.md` + 简体中文 `README.zh-CN.md`，含仓库内 Banner、同组居中且链接事实来源的徽章、语言互链、简洁上手步骤与许可证。
-- **后端**：保持 Fastify + Prisma + SQLite。按业务职责拆分 `admin-controller.ts`，将跨表状态写入收拢到领域服务/存储层并放入事务：监听源级联删除与全部删除、清空消息历史、主题包删除及用户选择清理、投递通道删除、轮询新帖与投递事件落库；按常用查询补充必要索引；清理重复的 auth 初始化。API 响应结构与现有兼容。
-- **前端**：保留 Vue 3（规范允许 Vue，迁移 React 不在本次范围）。`beui` 为 React/Next 生态且无可用 Vue npm 包（`npm view beui` 404），不具备 Vue 3 兼容性；按规范第 4 条选用 Vue 3 生态的 Element Plus 作为第三方组件库，基于其二次封装项目组件并接入 `Message` 统一操作反馈。集中管理设计令牌与全局样式，按需清理页面文案。
-- **Spec**：本次重构建立 `specs/spec-032-rule-based-refactor/`，实施完成后独立验收并归档摘要。
+- **产品重建**：删除旧业务代码与配置，按任务书从空白工程创建 Frontier-Signal-Radar；交付范围 F01–F15，验收用例 AC-01–AC-57 初始待执行。
+- **部署定位调整**：可自托管部署的团队/组织情报平台，默认单组织多团队/项目；本地账号为一等登录方式，OIDC/LDAP、企业渠道与外部模型网关作为配置接口；不强制企业内网与在职员工限制；公网部署需启用认证与权限控制。
+- **前端**：Next.js（App Router）+ React 19 + TypeScript + Tailwind CSS v4 + **beui**（beui.dev 官方 MIT 源码组件，基于 Motion）+ Apache ECharts；从 beui shadcn registry 按组件引入并保留来源注释；主题采用任务书色板（浅色 `#F4F6F8/#142338/#0958C7`，深色 `#101926/#ECF2FA/#8CBDFF`）。
+- **后端**：Python FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic；生产 Compose 使用 PostgreSQL 16（pgvector 镜像）与 Redis 7 + Celery worker/beat；自动化测试与本地轻量运行支持 SQLite 兼容（跨方言类型，向量不可用时全文降级）。
+- **架构**：前后端分离的模块化单体，目录为 `apps/web`、`apps/api`、`workers`、`packages/contracts`、`infra`、`tests`、`docs`；Nginx 将 `/api/v1` 路由到 API，其余到 Web。
+- **权限模型**：保留 `company/team/project/personal` 范围、`internal/restricted` 密级、角色（employee/analyst/reviewer/team_lead/admin/auditor）、显式拒绝与 policyVersion；管理员不自动读取受限内容；默认无匿名访问/公开注册。
+- **演示数据**：`FSR_DEMO_DATA=1` 显式启用虚构样例（白桦云/云舟），生产默认不预置虚构新闻。
+- **文档与流程**：重建后 Spec 编号从 `spec-001-fsr-platform` 重新开始；旧 Spec/决策归档在 Git 历史；Agent 结构 `/AGENTS.md`、`constitution/`、`specs/`、`.ai/` 与 `master`/`dev` 分支约定保留。
 
 ### Reason
 
-- 现有技术栈、目录和业务行为由项目事实与既有决策约束，不因规范模板做无关迁移。
-- 组件库规范要求第三方库；在所有兼容 Vue 3 的选项中选择生态成熟、维护活跃且支持中文与无障碍的 Element Plus，降低自建组件维护成本。
-- 事务边界修复解决同一业务状态跨表写入不一致风险，符合 `backend-design.md` 第 1、4 条。
+- 任务书要求“从空白工程创建”，产品行为/数据模型/页面/技术栈与旧产品不兼容，适配会保留错误抽象与无关依赖。
+- 用户明确要求 React + beui，且 beui 官方为 React/Tailwind/Motion 生态；旧 Vue/Element Plus 选型作废。
+- 任务书建议 Next.js + FastAPI + PostgreSQL/Redis，并允许技术选择与验收解耦；SQLite 兼容仅用于本地测试与无依赖启动，生产仍以 Compose 的 PostgreSQL/Redis 为准。
+- 用户补充允许多种部署形态，本地账号与可配置 SSO 更符合“后续会部署”的定位。
 
 ### Alternatives
 
-- 迁移 React / 使用 beui：需重写整个前端，成本高且违反既有技术栈约束，beui 亦无 Vue 兼容实现。
-- 继续维护自建组件：不符合前端规范第 4 条，重复造轮子。
-- 将所有写入迁移到新 ORM/数据库层：超出范围且无必要；保持 Prisma/SQLite。
+- 在旧消息雷达上叠加功能：会保留旧模型、旧 UI 与无关的微信桥/定时推送逻辑，违反用户“重新做”的意图。
+- 直接采用 beui Pro/仅复制视觉：beui 免费 MIT 组件已覆盖基础交互，Pro 需授权且非必要；组件源码引入可保留来源与可维护性。
+- 只支持企业 SSO：在没有企业环境的部署中无法登录；本地账号 + 可选 OIDC/LDAP 更可落地。
 
 ### Consequences
 
-- 新增 Element Plus 依赖与对应 package-lock 变更；前端构建产物体积增加，通过按需引入/统一入口控制。
-- 旧的自建组件样式需逐步迁移到 Element Plus 与统一令牌；保留业务 API 与路由不变。
-- 事务与索引迁移需通过 smoke 测试验证；索引迁移会写入 Prisma migration，回滚按迁移回退。
-- `admin-controller` 的公共导出保持不变（改为按领域模块重导出），避免路由与测试大范围改动。
+- 旧前端（Vue/Element Plus）、旧后端（Fastify/Prisma/SQLite/微信桥）、旧迁移与脚本全部移除；旧历史仅通过 Git 追溯。
+- 新栈需要 Python 3.9+ 虚拟环境与 Node 依赖；生产由 Compose 提供 PostgreSQL/Redis/worker/beat/nginx。
+- 任务书 F01–F15 范围很大；交付需逐项标明「本地已验证 / 需环境联调 / 尚未完成」，不得把未执行验收写成通过。
+- 默认关闭真实外发与生产部署；模型/渠道/OIDC 未配置时界面与服务必须明确降级而不是伪造成功。
+
+## 2. 工程契约与测试边界
+
+- API 统一前缀 `/api/v1`；响应 `{data, meta}`，错误 `{error:{code,message,fieldErrors,traceId,retryable}}`；写操作支持 `Idempotency-Key`，更新支持 `expectedVersion`（冲突 409）。
+- 后端模型仅用跨方言类型（String/Text/Integer/Float/Boolean/DateTime/JSON），时间统一 UTC；SQLite 用于测试与轻量本地演示，PostgreSQL + pgvector 用于生产完整能力。
+- 数据迁移使用 Alembic；初始迁移在 `apps/api/alembic/versions`；测试自动建表与迁移校验并重。
+- 模型网关、采集适配器、通知渠道、对象存储均以服务接口 + 配置开关实现；测试使用隔离 Mock/离线回退，不发起真实外网请求。
+- `packages/contracts` 保存 `analysis.schema.json` 与 `scenario.json`，服务端校验模型输出与证据引用，不信任模型自评分。
