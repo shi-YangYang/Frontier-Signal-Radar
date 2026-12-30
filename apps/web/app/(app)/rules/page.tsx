@@ -49,7 +49,7 @@ const TZ_OPTIONS = [
   { value: "America/New_York", label: "America/New_York" },
 ];
 const CHANNEL_OPTIONS = Object.entries(CHANNEL_KIND_LABELS)
-  .filter(([kind]) => ["in_app", "feishu", "wecom", "dingtalk", "email"].includes(kind))
+  .filter(([kind]) => ["in_app", "feishu", "wecom", "dingtalk", "bark", "webhook", "email"].includes(kind))
   .map(([value, label]) => ({ value, label }));
 const REASON_LABELS: Record<string, string> = {
   content_suppressed: "内容被抑制或撤回",

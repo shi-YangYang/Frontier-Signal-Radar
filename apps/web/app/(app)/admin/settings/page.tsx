@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Cpu, Plus, Save, Send, Settings2, ShieldCheck } from "lucide-react";
+import { Cpu, Plus, Power, PowerOff, Save, Send, Settings2, ShieldCheck, ShieldOff } from "lucide-react";
 import { useSession } from "@/components/providers";
 import { Card, CardContent, CardHeader, CardTitle, Switch, toast } from "@/components/ui/beui";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,26 @@ import { useApi } from "@/lib/hooks";
 import { channelKindLabel } from "@/lib/labels";
 import { isRecord, listOf, optionalNumber, optionalText, toRecord, toText, type AnyRecord } from "@/lib/normalize";
 
-const CHANNEL_OPTIONS = ["in_app", "feishu", "wecom", "dingtalk", "email"].map((value) => ({ value, label: channelKindLabel(value) }));
+const CHANNEL_OPTIONS = ["in_app", "feishu", "wecom", "dingtalk", "bark", "webhook", "email"].map((value) => ({ value, label: channelKindLabel(value) }));
+
+function channelConfigPlaceholder(kind: string): string {
+  switch (kind) {
+    case "feishu":
+      return '{"webhookUrl":"env:FEISHU_WEBHOOK_URL"}';
+    case "wecom":
+      return '{"webhookUrl":"env:WECOM_WEBHOOK_URL"}';
+    case "dingtalk":
+      return '{"webhookUrl":"env:DINGTALK_WEBHOOK_URL","secretRef":"env:DINGTALK_SECRET"}';
+    case "bark":
+      return '{"webhookUrl":"env:BARK_URL"}';
+    case "webhook":
+      return '{"webhookUrl":"env:WEBHOOK_URL","secretRef":"env:WEBHOOK_SECRET"}';
+    case "email":
+      return '{"smtpHost":"smtp.example.com","smtpPort":587,"from":"radar@example.com","to":["team@example.com"],"smtpUserRef":"env:SMTP_USER","smtpPassRef":"env:SMTP_PASS","startTls":true}';
+    default:
+      return '{"channel":"in_app"}';
+  }
+}
 const POLICY_LABELS: Record<string, string> = {
   retention: "数据保留期（文章 / 审计 / 导出，天）",
   model_budget: "模型每日预算（USD）",
@@ -78,6 +97,8 @@ export default function AdminSettingsPage() {
   const [channelConfig, setChannelConfig] = useState("");
   const [channelBusy, setChannelBusy] = useState(false);
   const [channelError, setChannelError] = useState<string | null>(null);
+  const [channelActionBusy, setChannelActionBusy] = useState<string | null>(null);
+  const [channelActionError, setChannelActionError] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, { ok?: boolean; message?: string; busy?: boolean }>>({});
 
   const [modelName, setModelName] = useState("");
@@ -203,6 +224,21 @@ export default function AdminSettingsPage() {
     }
   };
 
+  const updateChannel = async (channel: AnyRecord, changes: { approved?: boolean; enabled?: boolean }) => {
+    const id = toText(channel.id);
+    setChannelActionError(null);
+    setChannelActionBusy(id);
+    try {
+      await patch(`/admin/channels/${encodeURIComponent(id)}`, changes);
+      toast.success("渠道状态已更新");
+      channelsQuery.refresh();
+    } catch (err) {
+      setChannelActionError(toApiError(err).message || "渠道更新失败，请稍后重试。");
+    } finally {
+      setChannelActionBusy(null);
+    }
+  };
+
   const createModel = async (event: FormEvent) => {
     event.preventDefault();
     setModelError(null);
@@ -288,8 +324,9 @@ export default function AdminSettingsPage() {
 
       <section className="page-stack" aria-labelledby="admin-channels-heading">
         <SectionHeading id="admin-channels-heading" title="通知渠道" meta={`${channels.length} 个`} action={<Button variant="ghost" size="sm" onClick={() => channelsQuery.refresh()} disabled={channelsQuery.loading}>刷新</Button>} />
+        {channelActionError ? <InlineAlert variant="danger" title="渠道状态未更新">{channelActionError}</InlineAlert> : null}
         <Card size="compact" className="gap-3">
-          <CardHeader className="px-4 sm:px-5"><CardTitle as="h3" className="text-sm font-semibold">新增渠道</CardTitle><p className="text-xs leading-5 text-muted-foreground">外部渠道创建后强制处于未启用、未审批状态，不会执行真实外发；凭据只填写引用名，不要粘贴 Webhook 或密钥。</p></CardHeader>
+          <CardHeader className="px-4 sm:px-5"><CardTitle as="h3" className="text-sm font-semibold">新增渠道</CardTitle><p className="text-xs leading-5 text-muted-foreground">外部渠道创建后强制处于未启用、未审批状态，不会执行真实外发；配置中的 webhookUrl、secret、SMTP 凭据及凭据引用只填写 <code className="font-mono">env:</code> 引用名，不要粘贴明文 Webhook 或密钥。审批并启用后仍需开启外部投递开关。</p></CardHeader>
           <CardContent className="px-4 sm:px-5">
             <form onSubmit={createChannel} className="space-y-3">
               {channelError ? <InlineAlert variant="danger" title="渠道未创建">{channelError}</InlineAlert> : null}
@@ -299,7 +336,7 @@ export default function AdminSettingsPage() {
                 <FieldSelect label="所属范围" value={scopeOptions.some((item) => item.value === channelScope) ? channelScope : scopeOptions[0].value} onValueChange={setChannelScope} options={scopeOptions} disabled={channelBusy} />
                 <FormField label="凭据引用（可选）" htmlFor="channel-credential"><Input id="channel-credential" value={credentialRef} onChange={setCredentialRef} placeholder="例如：env:FEISHU_WEBHOOK_REF" disabled={channelBusy} /></FormField>
               </div>
-              <FormField label="非敏感配置 JSON（可选）" htmlFor="channel-config"><Textarea id="channel-config" rows={2} value={channelConfig} onChange={(event) => setChannelConfig(event.target.value)} placeholder='{"timeoutSeconds":10}' disabled={channelBusy} /></FormField>
+              <FormField label="渠道配置 JSON（可选；地址与凭据请使用引用）" htmlFor="channel-config"><Textarea id="channel-config" rows={2} value={channelConfig} onChange={(event) => setChannelConfig(event.target.value)} placeholder={channelConfigPlaceholder(channelKind)} disabled={channelBusy} /></FormField>
               <div className="flex justify-end"><Button type="submit" size="sm" disabled={channelBusy}><Plus className="size-3.5" aria-hidden="true" />{channelBusy ? "正在创建…" : "创建渠道"}</Button></div>
             </form>
           </CardContent>
@@ -312,11 +349,26 @@ export default function AdminSettingsPage() {
               const test = testResults[id];
               const enabled = Boolean(channel.enabled);
               const approved = Boolean(channel.approved);
+              const external = kind !== "in_app";
+              const actionBusy = channelActionBusy === id;
               return (
                 <Card key={id} size="compact" className="gap-2.5 py-3.5">
                   <CardContent className="space-y-2 px-4">
                     <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="flex flex-wrap items-center gap-1.5"><p className="text-sm font-semibold text-foreground">{toText(channel.name, "未命名渠道")}</p><span className="chip">{channelKindLabel(kind)}</span></div><p className="mt-1 text-xs text-muted-foreground">范围 {toText(channel.scopeId ?? channel.scope_id, "—")} · 凭据 {toText(channel.credentialRefMasked ?? channel.credential_ref_masked ?? channel.credentialRef ?? channel.credential_ref, "未引用")}</p></div><div className="flex flex-wrap gap-1.5"><StatusBadge tone={enabled ? "success" : "neutral"} label={enabled ? "已启用" : "未启用"} showIcon={false} /><StatusBadge tone={approved ? "success" : "warning"} label={approved ? "已审批" : "未审批"} showIcon={false} /></div></div>
-                    <div className="flex flex-wrap items-center gap-2"><Button variant="secondary" size="sm" onClick={() => void testChannel(channel)} disabled={Boolean(test?.busy)}><Send className="size-3.5" aria-hidden="true" />{test?.busy ? "正在测试…" : "测试渠道"}</Button>{kind !== "in_app" && (!enabled || !approved) ? <span className="text-[11px] text-muted-foreground">需启用、审批并开启外部投递后测试</span> : null}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => void testChannel(channel)} disabled={Boolean(test?.busy) || actionBusy}><Send className="size-3.5" aria-hidden="true" />{test?.busy ? "正在测试…" : "测试渠道"}</Button>
+                      {external ? (
+                        <Button variant="secondary" size="sm" onClick={() => void updateChannel(channel, { approved: !approved })} disabled={actionBusy}>
+                          {approved ? <ShieldOff className="size-3.5" aria-hidden="true" /> : <ShieldCheck className="size-3.5" aria-hidden="true" />}
+                          {actionBusy ? "正在更新…" : approved ? "撤销审批" : "审批渠道"}
+                        </Button>
+                      ) : null}
+                      <Button variant="secondary" size="sm" onClick={() => void updateChannel(channel, { enabled: !enabled })} disabled={actionBusy || (external && !approved && !enabled)}>
+                        {enabled ? <PowerOff className="size-3.5" aria-hidden="true" /> : <Power className="size-3.5" aria-hidden="true" />}
+                        {enabled ? "停用" : "启用"}
+                      </Button>
+                      {external && (!enabled || !approved) ? <span className="text-[11px] text-muted-foreground">{approved ? "已审批，待启用" : "需先审批，启用后并开启外部投递才能测试与发送"}</span> : null}
+                    </div>
                     {test?.message ? <p role={test.ok ? "status" : "alert"} className={`rounded-lg px-3 py-2 text-xs leading-5 ${test.ok ? "bg-[color-mix(in_oklab,var(--success)_8%,var(--card))] text-foreground/85" : "bg-[color-mix(in_oklab,var(--destructive)_7%,var(--card))] text-foreground/85"}`}>{test.message}</p> : null}
                   </CardContent>
                 </Card>

@@ -81,6 +81,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [ssoError, setSsoError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | undefined>();
   const [passwordError, setPasswordError] = useState<string | undefined>();
 
@@ -92,6 +93,12 @@ export default function LoginPage() {
 
   useEffect(() => {
     document.title = "登录｜前沿雷达";
+    const code = new URLSearchParams(window.location.search).get("error");
+    if (code === "oidc_failed") {
+      setSsoError("单点登录未完成，可能是登录已过期、账号未通过校验或身份提供方暂时不可用。请重试，或使用本地账号登录。");
+    } else if (code === "dingtalk_error") {
+      setSsoError("钉钉登录未完成，请重试或使用其他登录方式。");
+    }
   }, []);
 
   const showDemoHint =
@@ -225,6 +232,12 @@ export default function LoginPage() {
                   使用你的组织账号进入工作台。
                 </p>
               </div>
+
+              {ssoError ? (
+                <InlineAlert variant="danger" title="单点登录未完成" className="mb-5">
+                  {ssoError}
+                </InlineAlert>
+              ) : null}
 
               {formError ? (
                 <InlineAlert variant="danger" title="无法登录" className="mb-5">

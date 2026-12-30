@@ -7,13 +7,14 @@ import { Bookmark, Clock3, Folder, History, LockKeyhole, Save, SlidersHorizontal
 import { useSession } from "@/components/providers";
 import { Card, CardContent, CardHeader, CardTitle, Switch, Tabs, TabsList, TabsTrigger, toast } from "@/components/ui/beui";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/dialog";
 import { EmptyState, ErrorState, InlineAlert, LoadingState, StatusBadge } from "@/components/ui/feedback";
 import { FieldSelect, FormField, Input, Textarea } from "@/components/ui/form";
 import { PageHeader, PageStack } from "@/components/ui/page";
 import { del, patch, post, toApiError } from "@/lib/api";
 import { fmtDateTime, fmtRelative } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
-import { listOf, toText, type AnyRecord } from "@/lib/normalize";
+import { listOf, optionalNumber, toRecord, toText, type AnyRecord } from "@/lib/normalize";
 
 const TAB_VALUES = ["preferences", "collections", "later", "history", "views"] as const;
 type TabValue = (typeof TAB_VALUES)[number];
@@ -90,6 +91,9 @@ export default function MePage() {
   const [collectionBusy, setCollectionBusy] = useState(false);
   const [collectionError, setCollectionError] = useState<string | null>(null);
   const [itemBusy, setItemBusy] = useState<string | null>(null);
+  const [historyClearOpen, setHistoryClearOpen] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const history = useMemo(() => listOf(historyQuery.data), [historyQuery.data]);
   const laterCollection = collections.find((collection) => collectionName(collection) === "稍后读");
@@ -159,6 +163,25 @@ export default function MePage() {
       toast.error(toApiError(err).message || "删除视图失败");
     } finally {
       setItemBusy(null);
+    }
+  };
+
+  const clearHistory = async () => {
+    if (historyBusy) return;
+    setHistoryBusy(true);
+    setHistoryError(null);
+    try {
+      const response = await del<unknown>("/me/history");
+      const deleted = optionalNumber(toRecord(response.data).deleted);
+      toast.success(deleted !== null ? `已删除 ${deleted} 条浏览历史` : "浏览历史已清空");
+      setHistoryClearOpen(false);
+      historyQuery.refresh();
+      await refresh();
+    } catch (err) {
+      setHistoryError(toApiError(err).message || "清空浏览历史失败，请稍后重试。");
+      setHistoryClearOpen(false);
+    } finally {
+      setHistoryBusy(false);
     }
   };
 
@@ -285,9 +308,22 @@ export default function MePage() {
 
       {tab === "history" ? (
         <>
-          <InlineAlert variant="neutral" title="浏览历史">
-            当前版本暂不提供自助清空浏览历史；如需清理历史记录，请联系系统管理员。你可以在这里查看最近阅读过的事件。
-          </InlineAlert>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs leading-5 text-muted-foreground">最近浏览记录仅对你可见，可随时清空。</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setHistoryError(null);
+                setHistoryClearOpen(true);
+              }}
+              disabled={historyBusy || (historyQuery.loading && !historyQuery.data)}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              {historyBusy ? "正在清空…" : "清空浏览历史"}
+            </Button>
+          </div>
+          {historyError ? <InlineAlert variant="danger" title="浏览历史未清空">{historyError}</InlineAlert> : null}
           {historyQuery.loading && !historyQuery.data ? <LoadingState label="正在读取浏览历史…" rows={4} /> : historyQuery.error && !historyQuery.data ? <ErrorState error={historyQuery.error} onRetry={historyQuery.refresh} /> : history.length === 0 ? <EmptyState icon={History} title="还没有浏览历史" description="打开事件详情并停留后，会记录已读版本，方便你回来继续查看。" action={<Link href="/feed" className="link text-sm">去动态看看</Link>} /> : (
             <Card size="compact" className="gap-0 py-1">
               <CardContent className="divide-y divide-border px-4 sm:px-5">
@@ -329,6 +365,18 @@ export default function MePage() {
           </div>
         )
       ) : null}
+      <ConfirmDialog
+        open={historyClearOpen}
+        onClose={() => {
+          if (!historyBusy) setHistoryClearOpen(false);
+        }}
+        onConfirm={() => void clearHistory()}
+        title="确认清空浏览历史？"
+        description="将删除你的全部浏览记录，此操作不可恢复。"
+        confirmLabel="清空历史"
+        danger
+        loading={historyBusy}
+      />
     </PageStack>
   );
 }

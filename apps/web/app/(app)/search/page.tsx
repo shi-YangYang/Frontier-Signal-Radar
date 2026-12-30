@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { FilterX, Save, Search as SearchIcon, X } from "lucide-react";
+import { BellPlus, FilterX, Save, Search as SearchIcon, X } from "lucide-react";
 import { useSession } from "@/components/providers";
 import {
   Card,
@@ -22,8 +22,8 @@ import {
 import { EventCard } from "@/components/ui/event-card";
 import { FieldSelect, FormField, Input } from "@/components/ui/form";
 import { PageHeader, PageStack, SectionHeading } from "@/components/ui/page";
-import { fieldError, isApiError, post, toApiError, type ApiError } from "@/lib/api";
-import { fmtDateTime, fmtNumber, safeExternalUrl } from "@/lib/format";
+import { ApiError, fieldError, post, toApiError } from "@/lib/api";
+import { fmtDateTime, fmtNumber, safeExternalUrl, truncate } from "@/lib/format";
 import { rightsLabel } from "@/lib/labels";
 import {
   asEvent,
@@ -36,6 +36,7 @@ import {
   type AnyRecord,
   type EventItem,
 } from "@/lib/normalize";
+import { buttonClass } from "@/lib/ui";
 
 const SORT_OPTIONS = [
   { value: "relevance", label: "相关性" },
@@ -113,8 +114,20 @@ function totalOf(result: SearchResult): number {
   return Object.values(result.groups).reduce((sum, group) => sum + group.total, 0);
 }
 
+function extractSubscriptionKeyword(raw: string): string {
+  const tokens = raw.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+  const plain: string[] = [];
+  for (const token of tokens) {
+    if (/^-(?=\S)/.test(token)) continue;
+    if (/^(?:source|entity|topic|lang|after|before):/i.test(token)) continue;
+    const cleaned = token.replace(/^["']|["']$/g, "").replace(/[()]/g, "").trim();
+    if (cleaned) plain.push(cleaned);
+  }
+  return plain[0] ?? raw.trim();
+}
+
 export default function SearchPage() {
-  const { scopeId, views, refresh: refreshSession } = useSession();
+  const { scopeId, scopes, views, refresh: refreshSession } = useSession();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("relevance");
   const [result, setResult] = useState<SearchResult | null>(null);
@@ -125,12 +138,21 @@ export default function SearchPage() {
   const [showSave, setShowSave] = useState(false);
   const [viewName, setViewName] = useState("");
   const [saveError, setSaveError] = useState<string | undefined>();
+  const [showRule, setShowRule] = useState(false);
+  const [ruleName, setRuleName] = useState("");
+  const [ruleKeyword, setRuleKeyword] = useState("");
+  const [ruleScope, setRuleScope] = useState("");
+  const [ruleSaving, setRuleSaving] = useState(false);
+  const [ruleError, setRuleError] = useState<ApiError | null>(null);
+  const [ruleCreatedName, setRuleCreatedName] = useState<string | null>(null);
   const initializedRef = useRef(false);
 
   const runSearch = async (q: string, sortValue: string) => {
     const trimmed = q.trim();
     setError(null);
     setInputError(undefined);
+    setRuleCreatedName(null);
+    setRuleError(null);
     if (!trimmed) {
       setInputError("请输入搜索关键词");
       setResult(null);
@@ -176,6 +198,7 @@ export default function SearchPage() {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setShowSave(false);
+    setShowRule(false);
     void runSearch(query, sort);
   };
 
@@ -186,6 +209,9 @@ export default function SearchPage() {
     setError(null);
     setInputError(undefined);
     setShowSave(false);
+    setShowRule(false);
+    setRuleError(null);
+    setRuleCreatedName(null);
     window.history.replaceState(null, "", "/search");
   };
 
@@ -193,6 +219,15 @@ export default function SearchPage() {
     () => views.filter((view) => toText(view.kind, "search") === "search"),
     [views],
   );
+  const scopeOptions = useMemo(
+    () => scopes.map((scope) => ({ value: scope.id, label: scope.name })),
+    [scopes],
+  );
+  const selectedRuleScope = scopeOptions.some((option) => option.value === ruleScope)
+    ? ruleScope
+    : scopeOptions.some((option) => option.value === scopeId)
+      ? scopeId
+      : scopeOptions[0]?.value ?? "";
 
   const saveView = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -223,6 +258,59 @@ export default function SearchPage() {
     }
   };
 
+  const toggleRuleForm = () => {
+    if (showRule) {
+      setShowRule(false);
+      return;
+    }
+    const keyword = extractSubscriptionKeyword(query);
+    setRuleKeyword(keyword);
+    setRuleName(`订阅：${truncate(keyword || query.trim(), 32)}`);
+    setRuleScope(scopeId || scopes[0]?.id || "");
+    setRuleError(null);
+    setRuleCreatedName(null);
+    setShowSave(false);
+    setShowRule(true);
+  };
+
+  const saveRule = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setRuleError(null);
+    const name = ruleName.trim();
+    const keyword = ruleKeyword.trim();
+    if (!name) {
+      setRuleError(new ApiError("请填写规则名称", { status: 422, fieldErrors: { name: ["请填写规则名称"] } }));
+      return;
+    }
+    if (!keyword) {
+      setRuleError(new ApiError("请填写订阅关键词", { status: 422, fieldErrors: { predicate: ["请填写订阅关键词"] } }));
+      return;
+    }
+    if (!selectedRuleScope) {
+      setRuleError(new ApiError("请选择规则所属范围", { status: 422, fieldErrors: { scopeId: ["请选择规则所属范围"] } }));
+      return;
+    }
+    setRuleSaving(true);
+    try {
+      await post("/rules", {
+        name,
+        scopeId: selectedRuleScope,
+        mode: "event",
+        predicate: { all: [{ field: "keyword", op: "contains", value: keyword }] },
+        destinations: [{ kind: "in_app" }],
+        enabled: false,
+      });
+      setRuleCreatedName(name);
+      setShowRule(false);
+      setRuleError(null);
+      toast.success("订阅规则草稿已创建");
+    } catch (err) {
+      setRuleError(toApiError(err));
+    } finally {
+      setRuleSaving(false);
+    }
+  };
+
   const applySavedView = (view: AnyRecord) => {
     const q = toRecord(view.query);
     const nextQuery = toText(q.q ?? q.query ?? view.q);
@@ -232,6 +320,7 @@ export default function SearchPage() {
       : "relevance";
     setQuery(nextQuery);
     setSort(nextSort);
+    setShowRule(false);
     void runSearch(nextQuery, nextSort);
   };
 
@@ -291,7 +380,20 @@ export default function SearchPage() {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => setShowSave((value) => !value)}
+                onClick={toggleRuleForm}
+                disabled={!query.trim()}
+                aria-expanded={showRule}
+              >
+                <BellPlus className="size-3.5" aria-hidden="true" />
+                转订阅规则
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setShowSave((value) => !value);
+                  setShowRule(false);
+                }}
                 disabled={!query.trim()}
               >
                 <Save className="size-3.5" aria-hidden="true" />
@@ -325,6 +427,92 @@ export default function SearchPage() {
                 </Button>
               </div>
             </form>
+          ) : null}
+
+          {showRule ? (
+            <form onSubmit={saveRule} className="space-y-3 rounded-xl border border-border bg-background/60 p-3">
+              {ruleError ? <InlineAlert variant="danger" title="规则草稿未创建">{ruleError.message}</InlineAlert> : null}
+              <div className="grid gap-3 sm:grid-cols-3">
+                <FormField label="规则名称" htmlFor="search-rule-name" error={fieldError(ruleError, "name")} required>
+                  <Input
+                    id="search-rule-name"
+                    value={ruleName}
+                    onChange={(value) => {
+                      setRuleName(value);
+                      if (ruleError) setRuleError(null);
+                    }}
+                    placeholder="例如：AI 芯片动态订阅"
+                    disabled={ruleSaving}
+                  />
+                </FormField>
+                <FieldSelect
+                  label="所属范围"
+                  value={selectedRuleScope || "none"}
+                  onValueChange={(value) => {
+                    setRuleScope(value);
+                    if (ruleError) setRuleError(null);
+                  }}
+                  options={scopeOptions.length > 0 ? scopeOptions : [{ value: "none", label: "暂无可用范围" }]}
+                  disabled={ruleSaving || scopeOptions.length === 0}
+                  error={fieldError(ruleError, "scopeId", "scope_id")}
+                />
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <span className="px-1 text-sm font-medium leading-5 text-foreground">目标渠道</span>
+                  <div className="flex h-10 items-center rounded-2xl border border-border bg-muted/45 px-4 text-sm text-foreground/85">
+                    站内通知
+                  </div>
+                </div>
+              </div>
+              <FormField
+                label="订阅关键词"
+                htmlFor="search-rule-keyword"
+                error={fieldError(ruleError, "predicate")}
+                hint="已从查询中提取，可修改为纯关键词。"
+              >
+                <Input
+                  id="search-rule-keyword"
+                  value={ruleKeyword}
+                  onChange={(value) => {
+                    setRuleKeyword(value);
+                    if (ruleError) setRuleError(null);
+                  }}
+                  placeholder="例如：AI 芯片"
+                  disabled={ruleSaving}
+                />
+              </FormField>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  type="button"
+                  onClick={() => {
+                    setShowRule(false);
+                    setRuleError(null);
+                  }}
+                  disabled={ruleSaving}
+                >
+                  取消
+                </Button>
+                <Button size="sm" type="submit" disabled={ruleSaving || scopeOptions.length === 0}>
+                  <BellPlus className="size-3.5" aria-hidden="true" />
+                  {ruleSaving ? "正在保存…" : "创建订阅草稿"}
+                </Button>
+              </div>
+            </form>
+          ) : null}
+
+          {ruleCreatedName ? (
+            <InlineAlert
+              variant="success"
+              title="订阅规则草稿已创建"
+              action={
+                <Link href="/rules" className={buttonClass("secondary", "sm")}>
+                  打开规则中心
+                </Link>
+              }
+            >
+              「{ruleCreatedName}」已保存为草稿，启用后生效。
+            </InlineAlert>
           ) : null}
 
           {searchViews.length > 0 ? (

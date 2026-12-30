@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { ExternalLink, MessageSquareText, Plus, Send, Square, Trash2 } from "lucide-react";
+import { ExternalLink, FilePlus2, MessageSquareText, Plus, Send, Square, Trash2 } from "lucide-react";
 import { useSession } from "@/components/providers";
 import {
   Card,
@@ -16,17 +16,19 @@ import { EmptyState, ErrorState, InlineAlert, LoadingState, StatusBadge } from "
 import { FieldSelect, FormField, Input, Textarea } from "@/components/ui/form";
 import { PageHeader, PageStack, PageWithAside, SectionHeading } from "@/components/ui/page";
 import { del, get, isAbortError, post, toApiError, withQuery, type ApiError } from "@/lib/api";
-import { fmtDateTime, safeExternalUrl } from "@/lib/format";
+import { fmtDateTime, safeExternalUrl, truncate } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 import {
   isRecord,
   listOf,
+  optionalNumber,
   optionalText,
   textList,
   toRecord,
   toText,
   type AnyRecord,
 } from "@/lib/normalize";
+import { buttonClass } from "@/lib/ui";
 
 const EXAMPLES = [
   "最近 7 天有哪些模型或产品发布？",
@@ -48,6 +50,7 @@ type ParsedAnswer = {
   degraded: boolean;
   degradedReason?: string;
   refused: boolean;
+  scopeId?: string;
 };
 
 function parseAnswer(payload: unknown, fallbackQuestion = ""): ParsedAnswer {
@@ -76,6 +79,7 @@ function parseAnswer(payload: unknown, fallbackQuestion = ""): ParsedAnswer {
     degraded: Boolean(source.degraded),
     degradedReason: optionalText(source.degradedReason ?? source.degraded_reason),
     refused,
+    scopeId: optionalText(source.scopeId ?? source.scope_id),
   };
 }
 
@@ -87,6 +91,40 @@ function citationLink(citation: AnyRecord): string | undefined {
 
 function sleep(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function buildReportEvidenceBody(answer: ParsedAnswer): string {
+  const blocks: string[] = [];
+  if (answer.basis.length > 0) {
+    blocks.push(["依据", ...answer.basis.map((item, index) => `${index + 1}. ${item}`)].join("\n"));
+  }
+  if (answer.gaps.length > 0) {
+    blocks.push(["分歧与缺口", ...answer.gaps.map((item) => `- ${item}`)].join("\n"));
+  }
+  if (answer.citations.length > 0) {
+    const lines = answer.citations.map((citation, index) => {
+      const publisher = optionalText(citation.publisher ?? citation.sourceName ?? citation.originFamily);
+      const quote = toText(citation.quote ?? citation.snippet ?? citation.excerpt);
+      const evidenceId = optionalText(citation.evidenceId ?? citation.evidence_id ?? citation.id);
+      const version = optionalText(
+        citation.evidenceVersion ?? citation.evidence_version ?? citation.eventRevision ?? citation.event_revision,
+      );
+      const eventId = optionalText(citation.eventId ?? citation.event_id);
+      const locator = optionalText(citation.locator);
+      const url = optionalText(citation.url ?? citation.canonicalUrl ?? citation.sourceUrl);
+      const meta = [
+        evidenceId ? `证据 ${evidenceId}` : "",
+        version ? `v${version}` : "",
+        eventId ? `事件 ${eventId}` : "",
+        locator ? `定位 ${locator}` : "",
+      ]
+        .filter(Boolean)
+        .join("，");
+      return `[${index + 1}] ${publisher ? `${publisher}：` : ""}${quote || "未提供可展示片段"}${meta ? `（${meta}）` : ""}${url ? `\n${url}` : ""}`;
+    });
+    blocks.push(["引文", ...lines].join("\n"));
+  }
+  return blocks.join("\n\n");
 }
 
 export default function AskPage() {
@@ -109,8 +147,12 @@ export default function AskPage() {
   const [threadError, setThreadError] = useState<string | null>(null);
   const [questionError, setQuestionError] = useState<string | undefined>();
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [converting, setConverting] = useState(false);
+  const [convertError, setConvertError] = useState<string | null>(null);
+  const [createdReportId, setCreatedReportId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const runTokenRef = useRef(0);
+  const convertTokenRef = useRef(0);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -147,6 +189,7 @@ export default function AskPage() {
   const resetConversation = () => {
     abortRef.current?.abort();
     runTokenRef.current += 1;
+    convertTokenRef.current += 1;
     setActiveThreadId(null);
     setAnswer(null);
     setError(null);
@@ -154,6 +197,9 @@ export default function AskPage() {
     setLoading(false);
     setJobId(null);
     setQuestionError(undefined);
+    setConverting(false);
+    setConvertError(null);
+    setCreatedReportId(null);
   };
 
   const waitForJob = async (id: string, signal: AbortSignal, token: number): Promise<unknown> => {
@@ -187,6 +233,10 @@ export default function AskPage() {
     setError(null);
     setQuestionError(undefined);
     setCancelled(false);
+    convertTokenRef.current += 1;
+    setConverting(false);
+    setConvertError(null);
+    setCreatedReportId(null);
     const text = (questionOverride ?? question).trim();
     if (!text) {
       setQuestionError("请输入要研究的问题");
@@ -267,6 +317,10 @@ export default function AskPage() {
     setThreadError(null);
     setError(null);
     setCancelled(false);
+    convertTokenRef.current += 1;
+    setConverting(false);
+    setConvertError(null);
+    setCreatedReportId(null);
     try {
       const response = await get<unknown>(`/threads/${encodeURIComponent(threadId)}`);
       const root = toRecord(response.data);
@@ -310,6 +364,47 @@ export default function AskPage() {
     setQuestion(example);
     setQuestionError(undefined);
     void ask(undefined, example);
+  };
+
+  const convertToReport = async () => {
+    if (!answer || converting || answer.refused || !answer.shortAnswer.trim()) return;
+    const token = convertTokenRef.current + 1;
+    convertTokenRef.current = token;
+    setConvertError(null);
+    setCreatedReportId(null);
+    setConverting(true);
+    try {
+      const inputRefs = answer.citations.flatMap((citation) => {
+        const id = optionalText(citation.evidenceId ?? citation.evidence_id ?? citation.id);
+        if (!id) return [];
+        const rev = optionalNumber(
+          citation.evidenceVersion ?? citation.evidence_version ?? citation.eventRevision ?? citation.event_revision,
+        );
+        return [{ type: "evidence", id, ...(rev !== null ? { rev } : {}) }];
+      });
+      const response = await post<unknown>("/reports", {
+        title: truncate(answer.question.trim() || "研究问答", 80),
+        kind: "topic",
+        ...(answer.scopeId ? { scopeId: answer.scopeId } : {}),
+        sections: [
+          { key: "summary", title: "摘要", body: answer.shortAnswer },
+          { key: "evidence", title: "依据与缺口", body: buildReportEvidenceBody(answer) },
+        ],
+        inputRefs,
+      });
+      if (convertTokenRef.current !== token) return;
+      const root = toRecord(response.data);
+      const id = optionalText(
+        root.id ?? root.reportId ?? root.report_id ?? toRecord(root.report).id,
+      );
+      toast.success("已转为报告草稿");
+      setCreatedReportId(id ?? null);
+    } catch (err) {
+      if (convertTokenRef.current !== token) return;
+      setConvertError(toApiError(err).message || "创建报告草稿失败，请稍后重试。");
+    } finally {
+      if (convertTokenRef.current === token) setConverting(false);
+    }
   };
 
   return (
@@ -412,18 +507,22 @@ export default function AskPage() {
           <CardHeader className="space-y-2 px-4 sm:px-5">
             <div className="flex flex-wrap items-center gap-2">
               {answer.refused ? <StatusBadge tone="warning" label="证据不足 · 拒答" /> : <StatusBadge tone="success" label="有据回答" />}
-              {answer.model ? <span className="chip">模型 {answer.model}</span> : null}
-              {answer.degraded ? <span className="chip text-[var(--warning)]">降级运行</span> : null}
+              {answer.model ? <span className="chip">模型 {answer.model}</span> : <span className="chip text-muted-foreground">模型未标注</span>}
+              <StatusBadge tone={answer.degraded ? "warning" : "success"} label={answer.degraded ? "降级回答" : "未降级"} showIcon={false} />
               <span className="chip num">截至 {fmtDateTime(answer.asOf)}</span>
               {answer.citations.length > 0 ? <span className="chip num">{answer.citations.length} 条引文</span> : null}
             </div>
             <h2 className="text-[17px] font-semibold leading-7 text-foreground">{answer.question}</h2>
           </CardHeader>
           <CardContent className="space-y-4 px-4 sm:px-5">
+            {answer.degraded ? (
+              <InlineAlert variant="warning" title="降级回答">
+                {answer.degradedReason || "模型未配置或调用未成功，当前使用离线规则结果。"}
+              </InlineAlert>
+            ) : null}
             {answer.refused ? (
               <InlineAlert variant="warning" title="根据当前可访问资料，证据不足，无法给出有依据的回答">
                 {answer.shortAnswer || "没有找到足以支撑结论的来源。可以调整范围、时间窗或问题表述后重试。"}
-                {answer.degradedReason ? <span className="mt-1 block text-xs text-muted-foreground">降级原因：{answer.degradedReason}</span> : null}
               </InlineAlert>
             ) : (
               <div>
@@ -497,6 +596,36 @@ export default function AskPage() {
                 </ol>
               </div>
             ) : null}
+
+            {convertError ? <InlineAlert variant="danger" title="报告草稿未创建">{convertError}</InlineAlert> : null}
+            {createdReportId ? (
+              <InlineAlert
+                variant="success"
+                title="已转为报告草稿"
+                action={
+                  <Link
+                    href={`/reports?focus=${encodeURIComponent(createdReportId)}`}
+                    className={buttonClass("secondary", "sm")}
+                  >
+                    打开报告中心
+                  </Link>
+                }
+              />
+            ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+              <span className="text-xs leading-5 text-muted-foreground">
+                {answer.refused ? "证据不足的回答不能转为报告草稿。" : "带入当前回答与引文，不自动提交。"}
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void convertToReport()}
+                disabled={converting || answer.refused || !answer.shortAnswer.trim()}
+              >
+                <FilePlus2 className="size-3.5" aria-hidden="true" />
+                {converting ? "正在创建…" : "转为报告草稿"}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : null}

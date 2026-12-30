@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Download, FileText, Plus, RefreshCw, Send, Trash2 } from "lucide-react";
 import { useSession } from "@/components/providers";
 import { Card, CardContent, CardHeader, CardTitle, toast } from "@/components/ui/beui";
@@ -9,26 +9,25 @@ import { EmptyState, ErrorState, InlineAlert, LoadingState, StatusBadge } from "
 import { FieldSelect, FormField, Input, Textarea } from "@/components/ui/form";
 import { PageHeader, PageStack, SectionHeading } from "@/components/ui/page";
 import { ConfirmDialog } from "@/components/ui/dialog";
+import { ReportExportsPanel } from "@/components/ui/report-exports-panel";
+import { ReportSchedulesPanel } from "@/components/ui/report-schedules-panel";
+import { ReportTemplateManager } from "@/components/ui/report-template-manager";
 import { ApiError, downloadFile, fieldError, patch, post, toApiError, withQuery } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
-import { listOf, optionalNumber, optionalText, toRecord, toText, type AnyRecord } from "@/lib/normalize";
-import { buttonClass, cn } from "@/lib/ui";
-
-const KIND_OPTIONS = [
-  { value: "weekly", label: "周报" },
-  { value: "daily", label: "日报" },
-  { value: "monthly", label: "月报" },
-  { value: "topic", label: "专题报告" },
-];
-const CADENCE_OPTIONS = [
-  { value: "daily", label: "每日" },
-  { value: "weekly", label: "每周" },
-  { value: "monthly", label: "每月" },
-];
-const TZ_OPTIONS = ["Asia/Shanghai", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York"].map((value) => ({ value, label: value }));
-
-type SectionDraft = { key: string; title: string; body: string };
+import { listOf, optionalNumber, optionalText, toRecord, toText } from "@/lib/normalize";
+import {
+  applyTemplateSections,
+  DEFAULT_REPORT_SECTIONS,
+  REPORT_EXPORT_EXTENSIONS,
+  REPORT_EXPORT_FORMAT_LABELS,
+  REPORT_KIND_OPTIONS,
+  reportKindLabel,
+  templateSectionsOf,
+  type ReportExportFormat,
+  type ReportSectionDraft,
+} from "@/lib/reports";
+import { cn } from "@/lib/ui";
 
 function parseDetail(payload: unknown) {
   const root = toRecord(payload);
@@ -37,9 +36,13 @@ function parseDetail(payload: unknown) {
   const editions = listOf(root.editions ?? report.editions);
   const edition = Object.keys(currentEditionRaw).length ? currentEditionRaw : {};
   const sectionsRaw = Array.isArray(edition.sections) ? edition.sections : Array.isArray(report.sections) ? report.sections : [];
-  const sections: SectionDraft[] = sectionsRaw.map((entry, index) => {
+  const sections: ReportSectionDraft[] = sectionsRaw.map((entry, index) => {
     const record = toRecord(entry);
-    return { key: toText(record.key, `section-${index + 1}`), title: toText(record.title, `章节 ${index + 1}`), body: toText(record.body) };
+    return {
+      key: toText(record.key, `section-${index + 1}`),
+      title: toText(record.title, `章节 ${index + 1}`),
+      body: toText(record.body),
+    };
   });
   const refsRaw = edition.inputRefs ?? edition.input_refs ?? report.inputRefs ?? [];
   const inputRefs = (Array.isArray(refsRaw) ? refsRaw : []).map((entry) => {
@@ -53,7 +56,7 @@ function parseDetail(payload: unknown) {
     report,
     edition,
     editions,
-    sections: sections.length ? sections : [{ key: "summary", title: "摘要", body: "" }],
+    sections: sections.length ? sections : DEFAULT_REPORT_SECTIONS.map((section) => ({ ...section })),
     inputRefs,
     editionId: optionalText(edition.id ?? report.currentEditionId ?? report.current_edition_id),
     editionStatus,
@@ -70,16 +73,23 @@ function splitRefs(value: string): string[] {
   return value.split(/[\s,，\n]+/).map((item) => item.trim()).filter(Boolean);
 }
 
+function sectionsForSubmit(sections: ReportSectionDraft[]) {
+  return sections.map((section, index) => ({
+    key: section.key || `section-${index + 1}`,
+    title: section.title.trim() || `章节 ${index + 1}`,
+    body: section.body,
+  }));
+}
+
 export default function ReportsPage() {
   const { scopeId } = useSession();
   const listQuery = useApi<unknown>(withQuery("/reports", { scopeId: scopeId || undefined, limit: 50 }));
-  const templatesQuery = useApi<unknown>("/reports/templates");
-  const schedulesQuery = useApi<unknown>("/schedules");
+  const templatesQuery = useApi<unknown>("/templates");
   const reports = useMemo(() => listOf(listQuery.data), [listQuery.data]);
   const templates = useMemo(() => listOf(templatesQuery.data), [templatesQuery.data]);
-  const schedules = useMemo(() => listOf(schedulesQuery.data), [schedulesQuery.data]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const focusRef = useRef<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newKind, setNewKind] = useState("weekly");
@@ -90,25 +100,29 @@ export default function ReportsPage() {
   const detailQuery = useApi<unknown>(selectedId ? `/reports/${encodeURIComponent(selectedId)}` : null);
   const detail = useMemo(() => (detailQuery.data ? parseDetail(detailQuery.data) : null), [detailQuery.data]);
   const [title, setTitle] = useState("");
-  const [sections, setSections] = useState<SectionDraft[]>([]);
+  const [sections, setSections] = useState<ReportSectionDraft[]>([]);
   const [inputRefs, setInputRefs] = useState("");
+  const [editTemplate, setEditTemplate] = useState("none");
   const [saveBusy, setSaveBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [reason, setReason] = useState("");
-  const [exportError, setExportError] = useState<string | null>(null);
-  const [exporting, setExporting] = useState<string | null>(null);
+  const [exportIssue, setExportIssue] = useState<{ title: string; message: string } | null>(null);
+  const [exporting, setExporting] = useState<ReportExportFormat | null>(null);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
-
-  const [scheduleCadence, setScheduleCadence] = useState("weekly");
-  const [scheduleTimezone, setScheduleTimezone] = useState("Asia/Shanghai");
-  const [scheduleNext, setScheduleNext] = useState("");
-  const [scheduleBusy, setScheduleBusy] = useState(false);
-  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [panelRefreshKey, setPanelRefreshKey] = useState(0);
 
   useEffect(() => {
-    if (selectedId || reports.length === 0) return;
+    const focus = new URLSearchParams(window.location.search).get("focus");
+    if (focus) {
+      focusRef.current = focus;
+      setSelectedId(focus);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedId || reports.length === 0 || focusRef.current) return;
     setSelectedId(toText(reports[0].id));
   }, [reports, selectedId]);
 
@@ -117,37 +131,48 @@ export default function ReportsPage() {
     setTitle(toText(detail.edition.title ?? detail.report.title));
     setSections(detail.sections.map((section) => ({ ...section })));
     setInputRefs(detail.inputRefs.join(", "));
+    setEditTemplate("none");
     setSaveError(null);
     setActionError(null);
     setReason("");
-    setExportError(null);
+    setExportIssue(null);
   }, [detail]);
 
   const refreshAll = async () => {
     listQuery.refresh();
     detailQuery.refresh();
-    schedulesQuery.refresh();
     templatesQuery.refresh();
+    setPanelRefreshKey((value) => value + 1);
   };
 
   const createReport = async (event: FormEvent) => {
     event.preventDefault();
     setCreateError(null);
-    if (!newTitle.trim()) { setCreateError("请填写报告标题"); return; }
+    if (!newTitle.trim()) {
+      setCreateError("请填写报告标题");
+      return;
+    }
+    const chosenTemplate = templates.find((template) => toText(template.id) === newTemplate);
+    const templateSections = chosenTemplate
+      ? templateSectionsOf(chosenTemplate).map((section) => ({ ...section, body: "" }))
+      : [];
     setCreateBusy(true);
     try {
       const response = await post<unknown>("/reports", {
         title: newTitle.trim(),
         kind: newKind,
-        ...(newTemplate !== "none" ? { templateId: newTemplate } : {}),
+        ...(templateSections.length > 0 ? { sections: templateSections } : {}),
+        ...(chosenTemplate ? { templateId: toText(chosenTemplate.id) } : {}),
         ...(scopeId ? { scopeId } : {}),
       });
       const created = toRecord(response.data);
       const id = optionalText(created.id ?? toRecord(created.report).id);
       toast.success("报告草稿已创建");
       setNewTitle("");
+      setNewTemplate("none");
       setShowCreate(false);
       listQuery.refresh();
+      setPanelRefreshKey((value) => value + 1);
       if (id) setSelectedId(id);
     } catch (err) {
       setCreateError(toApiError(err).message || "创建报告草稿失败。");
@@ -164,7 +189,7 @@ export default function ReportsPage() {
     try {
       await patch(`/reports/${encodeURIComponent(selectedId)}`, {
         title: title.trim(),
-        sections: sections.map((section, index) => ({ key: section.key || `section-${index + 1}`, title: section.title.trim() || `章节 ${index + 1}`, body: section.body })),
+        sections: sectionsForSubmit(sections),
         inputRefs: splitRefs(inputRefs),
         ...(detail.editionVersion !== null && detail.editionVersion !== undefined ? { expectedVersion: detail.editionVersion } : {}),
       });
@@ -197,7 +222,7 @@ export default function ReportsPage() {
       };
       if (action === "submit") {
         body.title = title.trim();
-        body.sections = sections.map((section, index) => ({ key: section.key || `section-${index + 1}`, title: section.title.trim() || `章节 ${index + 1}`, body: section.body }));
+        body.sections = sectionsForSubmit(sections);
         body.inputRefs = splitRefs(inputRefs);
       }
       await post(`/reports/${encodeURIComponent(selectedId)}/actions`, body);
@@ -211,64 +236,52 @@ export default function ReportsPage() {
     }
   };
 
-  const exportReport = async (format: "markdown" | "csv") => {
+  const exportReport = async (format: ReportExportFormat) => {
     if (!detail?.editionId || exporting) return;
-    setExportError(null);
+    setExportIssue(null);
     setExporting(format);
     try {
       const response = await post<unknown>("/exports", { editionId: detail.editionId, format });
       const data = toRecord(response.data);
       const exportId = optionalText(data.id ?? data.exportId ?? data.export_id);
       if (!exportId) throw new Error("导出记录未返回编号");
-      await downloadFile(`/exports/${encodeURIComponent(exportId)}/download`, `report-${selectedId ?? "export"}-${format}.${format === "markdown" ? "md" : "csv"}`);
-      toast.success(`已生成 ${format === "markdown" ? "Markdown" : "CSV"} 导出`);
+      const fallbackName =
+        optionalText(data.fileName ?? data.filename) ??
+        `report-${selectedId ?? "export"}-v${detail.editionRev ?? "x"}.${REPORT_EXPORT_EXTENSIONS[format]}`;
+      await downloadFile(`/exports/${encodeURIComponent(exportId)}/download`, fallbackName);
+      toast.success(`已生成 ${REPORT_EXPORT_FORMAT_LABELS[format]} 导出`);
+      setPanelRefreshKey((value) => value + 1);
     } catch (err) {
-      setExportError(toApiError(err).message || "导出失败，请稍后重试。");
+      const apiError = toApiError(err);
+      const pdfUnavailable =
+        format === "pdf" && (apiError.code === "PDF_RENDERER_UNAVAILABLE" || apiError.status === 503);
+      setExportIssue(
+        pdfUnavailable
+          ? {
+              title: "PDF 导出不可用",
+              message: apiError.message || "PDF 渲染服务不可用，请改用 Markdown、CSV 或 HTML 导出。",
+            }
+          : { title: "导出未完成", message: apiError.message || "导出失败，请稍后重试。" },
+      );
     } finally {
       setExporting(null);
     }
   };
 
-  const createSchedule = async (event: FormEvent) => {
-    event.preventDefault();
-    setScheduleError(null);
-    if (!selectedId) { setScheduleError("请先选择一份报告"); return; }
-    setScheduleBusy(true);
-    try {
-      await post("/schedules", {
-        reportId: selectedId,
-        cadence: scheduleCadence,
-        timezone: scheduleTimezone,
-        ...(scheduleNext ? { nextRunAt: new Date(scheduleNext).toISOString() } : {}),
-      });
-      toast.success("定时计划已保存，未审批不会外发");
-      setScheduleNext("");
-      schedulesQuery.refresh();
-    } catch (err) {
-      setScheduleError(toApiError(err).message || "创建定时计划失败。");
-    } finally {
-      setScheduleBusy(false);
+  const applyEditorTemplate = (value: string) => {
+    setEditTemplate(value);
+    if (value === "none") return;
+    const template = templates.find((item) => toText(item.id) === value);
+    if (!template) return;
+    if (templateSectionsOf(template).length === 0) {
+      toast.error("该模板没有可用章节");
+      setEditTemplate("none");
+      return;
     }
+    setSections((current) => applyTemplateSections(current, template));
+    toast.success("已套用模板章节");
   };
 
-  const runSchedule = async (scheduleId: string) => {
-    setScheduleBusy(true);
-    setScheduleError(null);
-    try {
-      await post(`/schedules/${encodeURIComponent(scheduleId)}/run`, {});
-      toast.success("已生成新的草稿版本");
-      await refreshAll();
-    } catch (err) {
-      setScheduleError(toApiError(err).message || "生成草稿失败。");
-    } finally {
-      setScheduleBusy(false);
-    }
-  };
-
-  const selectedSchedules = schedules.filter((schedule) => {
-    const rid = optionalText(schedule.reportId ?? schedule.report_id);
-    return !rid || rid === selectedId;
-  });
   const editable = Boolean(detail?.canEdit);
   const status = detail?.editionStatus ?? "draft";
   const statusMessages: Record<string, string> = {
@@ -278,6 +291,23 @@ export default function ReportsPage() {
     published: "报告已发布并冻结证据与版本；变更请使用更正生成新版本。",
     withdrawn: "报告已撤回，旧分发已停止；历史版本仍保留可追溯。",
   };
+  const templateOptions = [
+    { value: "none", label: "默认章节" },
+    ...templates.map((template, index) => ({
+      value: toText(template.id, `tpl-${index}`),
+      label: toText(template.name ?? template.title, "未命名模板"),
+    })),
+  ];
+  const editTemplateOptions = [
+    { value: "none", label: "套用模板…" },
+    ...templates.map((template, index) => ({
+      value: toText(template.id, `tpl-${index}`),
+      label: toText(template.name ?? template.title, "未命名模板"),
+    })),
+  ];
+  const newTemplateRecord = templates.find((template) => toText(template.id) === newTemplate);
+  const newTemplatePreview = newTemplateRecord ? templateSectionsOf(newTemplateRecord) : [];
+  const selectedTitle = toText(detail?.edition.title ?? detail?.report.title);
 
   return (
     <PageStack>
@@ -301,9 +331,21 @@ export default function ReportsPage() {
               {createError ? <InlineAlert variant="danger" title="草稿未创建">{createError}</InlineAlert> : null}
               <div className="grid gap-3 sm:grid-cols-3">
                 <FormField label="报告标题" htmlFor="report-new-title" required><Input id="report-new-title" value={newTitle} onChange={setNewTitle} placeholder="例如：本周 AI 前沿变化与行动建议" disabled={createBusy} /></FormField>
-                <FieldSelect label="报告类型" value={newKind} onValueChange={setNewKind} options={KIND_OPTIONS} disabled={createBusy} />
-                <FieldSelect label="模板" value={newTemplate} onValueChange={setNewTemplate} options={[{ value: "none", label: "默认章节" }, ...templates.map((template, index) => ({ value: toText(template.id, `tpl-${index}`), label: toText(template.name ?? template.title, "未命名模板") }))]} disabled={createBusy} />
+                <FieldSelect label="报告类型" value={newKind} onValueChange={setNewKind} options={REPORT_KIND_OPTIONS} disabled={createBusy} />
+                <FieldSelect
+                  label="模板"
+                  value={newTemplate}
+                  onValueChange={setNewTemplate}
+                  options={templateOptions}
+                  disabled={createBusy}
+                  error={templatesQuery.error && !templatesQuery.data ? "模板加载失败，可使用默认章节" : undefined}
+                />
               </div>
+              {newTemplatePreview.length > 0 ? (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  模板章节：{newTemplatePreview.map((section) => section.title).join(" · ")}
+                </p>
+              ) : null}
               <div className="flex justify-end gap-2"><Button variant="secondary" size="sm" type="button" onClick={() => setShowCreate(false)} disabled={createBusy}>取消</Button><Button type="submit" size="sm" disabled={createBusy}>{createBusy ? "正在创建…" : "创建草稿"}</Button></div>
             </form>
           </CardContent>
@@ -322,7 +364,7 @@ export default function ReportsPage() {
               return (
                 <button key={id} type="button" onClick={() => setSelectedId(id)} aria-pressed={active} className={cn("rounded-2xl border px-4 py-3.5 text-left transition-colors", active ? "border-[color-mix(in_oklab,var(--primary)_50%,var(--border))] bg-primary/5" : "border-border bg-card hover:border-border-strong")}>
                   <div className="flex items-start justify-between gap-2"><p className="line-clamp-2 text-sm font-semibold leading-6 text-foreground">{toText(report.title, "未命名报告")}</p><StatusBadge kind="report" value={report.status} /></div>
-                  <p className="mt-1.5 text-xs text-muted-foreground">{KIND_OPTIONS.find((item) => item.value === toText(report.kind))?.label ?? toText(report.kind, "报告")} · 更新于 {fmtDateTime(report.updatedAt ?? report.updated_at ?? report.createdAt)}</p>
+                  <p className="mt-1.5 text-xs text-muted-foreground">{reportKindLabel(report.kind)} · 更新于 {fmtDateTime(report.updatedAt ?? report.updated_at ?? report.createdAt)}</p>
                 </button>
               );
             })}
@@ -344,11 +386,21 @@ export default function ReportsPage() {
               {detailQuery.error ? <InlineAlert variant="warning" title="刷新失败，显示的是上次内容">{detailQuery.error.message}</InlineAlert> : null}
               {detail.approverId && status === "in_review" ? <p className="text-xs text-[var(--success)]">已由 {detail.approverId} 审核通过，等待有权限的审核人发布。</p> : null}
               <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" onClick={() => void exportReport("markdown")} disabled={!detail.editionId || Boolean(exporting)}><Download className="size-3.5" aria-hidden="true" />{exporting === "markdown" ? "正在导出…" : "导出 Markdown"}</Button>
-                <Button variant="secondary" size="sm" onClick={() => void exportReport("csv")} disabled={!detail.editionId || Boolean(exporting)}><Download className="size-3.5" aria-hidden="true" />{exporting === "csv" ? "正在导出…" : "导出 CSV"}</Button>
-                <span className="self-center text-xs text-muted-foreground">导出将带范围、版本、时间与操作者水印/文件头。</span>
+                {(["markdown", "csv", "html", "pdf"] as ReportExportFormat[]).map((format) => (
+                  <Button
+                    key={format}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void exportReport(format)}
+                    disabled={!detail.editionId || Boolean(exporting)}
+                  >
+                    <Download className="size-3.5" aria-hidden="true" />
+                    {exporting === format ? "正在导出…" : `导出 ${REPORT_EXPORT_FORMAT_LABELS[format]}`}
+                  </Button>
+                ))}
+                <span className="self-center text-xs text-muted-foreground">导出文件带范围、版本、时间与操作者水印。</span>
               </div>
-              {exportError ? <InlineAlert variant="danger" title="导出未完成">{exportError}</InlineAlert> : null}
+              {exportIssue ? <InlineAlert variant="danger" title={exportIssue.title}>{exportIssue.message}</InlineAlert> : null}
             </CardContent>
           </Card>
 
@@ -359,6 +411,20 @@ export default function ReportsPage() {
                 {saveError ? <InlineAlert variant="danger" title={saveError.status === 403 ? "当前账号无权修改此报告" : saveError.status === 409 ? "报告版本冲突，请刷新" : "保存失败"} action={saveError.status === 409 ? <Button variant="secondary" size="sm" onClick={() => detailQuery.refresh()}><RefreshCw className="size-3.5" aria-hidden="true" />重新加载最新版本</Button> : undefined}>{saveError.message || "请稍后重试。"}</InlineAlert> : null}
                 <FormField label="标题" htmlFor="report-edit-title" error={fieldError(saveError, "title")}><Input id="report-edit-title" value={title} onChange={setTitle} disabled={!editable || saveBusy} /></FormField>
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-medium text-foreground">章节结构</p>
+                    {editable && templates.length > 0 ? (
+                      <div className="w-full sm:w-[220px]">
+                        <FieldSelect
+                          value={editTemplate}
+                          onValueChange={applyEditorTemplate}
+                          options={editTemplateOptions}
+                          ariaLabel="选择模板套用章节"
+                          disabled={saveBusy}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
                   {sections.map((section, index) => (
                     <div key={`${section.key}-${index}`} className="space-y-2 rounded-xl border border-border bg-background/55 p-3">
                       <div className="flex items-center gap-2">
@@ -403,76 +469,55 @@ export default function ReportsPage() {
             </CardContent>
           </Card>
 
-          <div className="grid gap-5 lg:grid-cols-2">
-            <section className="page-stack" aria-labelledby="report-versions">
-              <SectionHeading id="report-versions" title="版本列表" meta={`${detail.editions.length} 个版本`} />
-              {detail.editions.length === 0 ? <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">暂无历史版本记录。</p> : (
-                <Card size="compact" className="gap-0 py-1">
-                  <CardContent className="divide-y divide-border px-4">
-                    {detail.editions.map((version, index) => {
-                      const id = toText(version.id, `edition-${index}`);
-                      const rev = optionalNumber(version.rev ?? version.version);
-                      return (
-                        <div key={id} className="py-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-sm font-medium text-foreground"><span className="num">v{rev ?? "—"}</span> {toText(version.title, "未命名版本")}{id === detail.editionId ? <span className="chip ml-1.5 text-[var(--primary)]">当前版本</span> : null}</p>
-                            <StatusBadge kind="report" value={version.status} />
-                          </div>
-                          <p className="mt-1 text-xs leading-5 text-muted-foreground">作者 {toText(version.authorId ?? version.author_id, "—")}{version.approverId || version.approver_id ? ` · 审核人 ${toText(version.approverId ?? version.approver_id)}` : ""}{version.publishedAt || version.published_at ? ` · 发布于 ${fmtDateTime(version.publishedAt ?? version.published_at)}` : ""}{version.mergedIntoEditionId || version.merged_into_edition_id ? " · 已被新版本更正" : ""}</p>
+          <section className="page-stack" aria-labelledby="report-versions">
+            <SectionHeading id="report-versions" title="版本列表" meta={`${detail.editions.length} 个版本`} />
+            {detail.editions.length === 0 ? <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">暂无历史版本记录。</p> : (
+              <Card size="compact" className="gap-0 py-1">
+                <CardContent className="divide-y divide-border px-4">
+                  {detail.editions.map((version, index) => {
+                    const id = toText(version.id, `edition-${index}`);
+                    const rev = optionalNumber(version.rev ?? version.version);
+                    return (
+                      <div key={id} className="py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-medium text-foreground"><span className="num">v{rev ?? "—"}</span> {toText(version.title, "未命名版本")}{id === detail.editionId ? <span className="chip ml-1.5 text-[var(--primary)]">当前版本</span> : null}</p>
+                          <StatusBadge kind="report" value={version.status} />
                         </div>
-                      );
-                    })}
-                  </CardContent>
-                </Card>
-              )}
-            </section>
-
-            <section className="page-stack" aria-labelledby="report-schedules">
-              <SectionHeading id="report-schedules" title="定时计划" meta={`${selectedSchedules.length} 项`} />
-              <Card size="compact" className="gap-3">
-                <CardContent className="space-y-3 px-4 pt-1">
-                  {scheduleError ? <InlineAlert variant="danger" title="定时计划未完成">{scheduleError}</InlineAlert> : null}
-                  <form onSubmit={createSchedule} className="space-y-2.5">
-                    <div className="grid gap-2.5 sm:grid-cols-3">
-                      <FieldSelect label="周期" value={scheduleCadence} onValueChange={setScheduleCadence} options={CADENCE_OPTIONS} disabled={scheduleBusy || !selectedId} />
-                      <FieldSelect label="时区" value={scheduleTimezone} onValueChange={setScheduleTimezone} options={TZ_OPTIONS} disabled={scheduleBusy || !selectedId} />
-                      <FormField label="下次运行（可选）" htmlFor="schedule-next"><input id="schedule-next" type="datetime-local" className="native-field" value={scheduleNext} onChange={(event) => setScheduleNext(event.target.value)} disabled={scheduleBusy || !selectedId} /></FormField>
-                    </div>
-                    <div className="flex items-center justify-between gap-2"><p className="text-xs leading-5 text-muted-foreground">定时只自动出草稿，未审批不会外发；同一周期不重复生成。</p><Button type="submit" size="sm" disabled={scheduleBusy || !selectedId}>{scheduleBusy ? "正在保存…" : "添加计划"}</Button></div>
-                  </form>
-                  {selectedSchedules.length > 0 ? (
-                    <ul className="space-y-2 border-t border-border pt-3">
-                      {selectedSchedules.map((schedule, index) => {
-                        const id = toText(schedule.id, `schedule-${index}`);
-                        return (
-                          <li key={id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background/55 px-3 py-2.5 text-sm">
-                            <div><p className="font-medium text-foreground">{CADENCE_OPTIONS.find((item) => item.value === toText(schedule.cadence))?.label ?? toText(schedule.cadence, "计划")} · {toText(schedule.timezone, "—")}</p><p className="mt-0.5 text-xs text-muted-foreground">下次 {fmtDateTime(schedule.nextRunAt ?? schedule.next_run_at)} · 上次 {fmtDateTime(schedule.lastRunAt ?? schedule.last_run_at)}</p></div>
-                            <Button variant="secondary" size="sm" onClick={() => void runSchedule(id)} disabled={scheduleBusy}>生成草稿</Button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : <p className="text-xs text-muted-foreground">这份报告还没有定时计划。</p>}
+                        <p className="mt-1 text-xs leading-5 text-muted-foreground">作者 {toText(version.authorId ?? version.author_id, "—")}{version.approverId || version.approver_id ? ` · 审核人 ${toText(version.approverId ?? version.approver_id)}` : ""}{version.publishedAt || version.published_at ? ` · 发布于 ${fmtDateTime(version.publishedAt ?? version.published_at)}` : ""}{version.mergedIntoEditionId || version.merged_into_edition_id ? " · 已被新版本更正" : ""}</p>
+                      </div>
+                    );
+                  })}
                 </CardContent>
               </Card>
-            </section>
-          </div>
+            )}
+          </section>
         </>
       ) : null}
 
-      <section className="space-y-3" aria-labelledby="report-templates">
-        <SectionHeading id="report-templates" title="报告模板" meta={`${templates.length} 个`} />
-        {templatesQuery.loading && !templatesQuery.data ? <LoadingState label="正在读取模板…" rows={2} /> : templatesQuery.error && !templatesQuery.data ? <ErrorState error={templatesQuery.error} compact onRetry={templatesQuery.refresh} /> : templates.length === 0 ? <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">暂无可用模板；新建报告会使用默认章节（摘要、关键变化、影响与假设、待办、来源与缺口）。</p> : (
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {templates.map((template, index) => (
-              <div key={toText(template.id, `template-${index}`)} className="rounded-xl border border-border bg-card px-4 py-3">
-                <div className="flex items-center justify-between gap-2"><p className="text-sm font-semibold text-foreground">{toText(template.name ?? template.title, "未命名模板")}</p><span className="chip">{KIND_OPTIONS.find((item) => item.value === toText(template.kind))?.label ?? toText(template.kind, "模板")}</span></div>
-                <p className="mt-1 text-xs text-muted-foreground">{(Array.isArray(template.sections) ? template.sections : []).map((section) => toText(toRecord(section).title ?? toRecord(section).key)).filter(Boolean).join(" · ") || "默认章节"}</p>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      <ReportSchedulesPanel
+        selectedId={selectedId}
+        selectedTitle={selectedTitle}
+        reports={reports}
+        refreshKey={panelRefreshKey}
+        onReportChanged={() => {
+          listQuery.refresh();
+          detailQuery.refresh();
+        }}
+      />
+
+      <ReportExportsPanel
+        selectedId={selectedId}
+        editionId={detail?.editionId}
+        refreshKey={panelRefreshKey}
+      />
+
+      <ReportTemplateManager
+        templates={templates}
+        loading={templatesQuery.loading}
+        error={templatesQuery.error}
+        onRefresh={templatesQuery.refresh}
+      />
+
       <ConfirmDialog
         open={withdrawOpen}
         onClose={() => {

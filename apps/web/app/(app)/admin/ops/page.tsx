@@ -2,18 +2,19 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { Activity, DatabaseBackup, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { Activity, DatabaseBackup, ExternalLink, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { useSession } from "@/components/providers";
 import { Card, CardContent, CardHeader, CardTitle, toast } from "@/components/ui/beui";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, InlineAlert, LoadingState, StatusBadge } from "@/components/ui/feedback";
 import { FormField, Input } from "@/components/ui/form";
+import { OpsDeliveriesPanel } from "@/components/ui/ops-deliveries-panel";
 import { PageHeader, PageStack, SectionHeading, Toolbar } from "@/components/ui/page";
 import { post, toApiError, withQuery, type ApiError } from "@/lib/api";
 import { fmtBytes, fmtDateTime, fmtNumber, fmtRatio } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 import { DELIVERY_STATE_LABELS, ROLE_LABELS } from "@/lib/labels";
-import { listOf, optionalNumber, optionalText, toRecord, toText, type AnyRecord } from "@/lib/normalize";
+import { listOf, optionalNumber, optionalText, toBool, toRecord, toText, type AnyRecord } from "@/lib/normalize";
 import { cn } from "@/lib/ui";
 
 function toneFor(status: unknown): "success" | "warning" | "danger" | "neutral" | "info" {
@@ -28,6 +29,14 @@ function pretty(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "string") return value;
   try { return JSON.stringify(value, null, 2); } catch { return String(value); }
+}
+
+function sumNumericCounts(record: AnyRecord): number | null {
+  const values = Object.entries(record)
+    .filter(([key]) => !["total", "count", "byState", "byStatus"].includes(key))
+    .map(([, value]) => optionalNumber(value))
+    .filter((value): value is number => value !== null);
+  return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) : null;
 }
 
 export default function AdminOpsPage() {
@@ -57,6 +66,7 @@ export default function AdminOpsPage() {
   const [drillBusy, setDrillBusy] = useState<string | null>(null);
   const [opsError, setOpsError] = useState<string | null>(null);
   const [drillMessage, setDrillMessage] = useState<string | null>(null);
+  const [deliveryRefreshKey, setDeliveryRefreshKey] = useState(0);
 
   const health = useMemo(() => toRecord(healthQuery.data), [healthQuery.data]);
   const checks = useMemo(() => toRecord(health.checks), [health.checks]);
@@ -83,9 +93,133 @@ export default function AdminOpsPage() {
   const healthErrors = listOf(health.errors);
   const gaps = listOf(sourcesHealth.gaps);
 
+  const summaryCount = (...values: unknown[]): number | null => {
+    for (const value of values) {
+      const parsed = optionalNumber(value);
+      if (parsed !== null) return parsed;
+    }
+    return null;
+  };
+  const metricsDeliveryRecord = toRecord(metrics.deliveries);
+  const deliveryStatesRaw =
+    metrics.deliveriesByState ?? metricsDeliveryRecord.byState ?? metrics.deliveries;
+  const summaryDeliveryStates = toRecord(
+    metrics.deliveriesByState ??
+      metricsDeliveryRecord.byState ??
+      (deliveryStatesRaw && typeof deliveryStatesRaw === "object" ? deliveryStatesRaw : undefined),
+  );
+  const summaryDeliveriesTotal =
+    summaryCount(
+      typeof metrics.deliveries === "number" ? metrics.deliveries : undefined,
+      metrics.deliveriesTotal,
+      metricsDeliveryRecord.total,
+      counts.deliveries,
+      summaryDeliveryStates.total,
+      summaryDeliveryStates.count,
+    ) ?? sumNumericCounts(summaryDeliveryStates);
+  const metricsJobRecord = toRecord(metrics.jobs);
+  const jobStatesRaw = metrics.jobsByState ?? metricsJobRecord.byState ?? metrics.jobs;
+  const summaryJobStates = toRecord(
+    metrics.jobsByState ??
+      metricsJobRecord.byState ??
+      (jobStatesRaw && typeof jobStatesRaw === "object" ? jobStatesRaw : undefined),
+  );
+  const summaryJobsTotal =
+    summaryCount(
+      typeof metrics.jobs === "number" ? metrics.jobs : undefined,
+      metrics.jobsTotal,
+      metricsJobRecord.total,
+      counts.jobs,
+      summaryJobStates.total,
+      summaryJobStates.count,
+    ) ?? sumNumericCounts(summaryJobStates);
+  const summaryEvents = summaryCount(counts.events, metrics.events);
+  const summaryPosts = summaryCount(counts.posts, metrics.posts);
+  const summarySources = summaryCount(
+    counts.sources,
+    metrics.sourcesTotal,
+    toRecord(metrics.sources).total,
+    metrics.sources,
+  );
+  const summaryBudgetRecord = toRecord(metrics.budgetStatus ?? metrics.budget);
+  const summaryBudget = Object.keys(summaryBudgetRecord).length > 0 ? summaryBudgetRecord : budget;
+  const summaryBudgetUsed = optionalNumber(
+    summaryBudget.usedUsd ?? summaryBudget.used_usd ?? summaryBudget.spentUsd,
+  );
+  const summaryBudgetLimit = optionalNumber(
+    summaryBudget.budgetUsd ?? summaryBudget.budget_usd ?? summaryBudget.limitUsd,
+  );
+  const summaryBudgetRatio =
+    optionalNumber(summaryBudget.ratio) ??
+    (summaryBudgetUsed !== null && summaryBudgetLimit ? summaryBudgetUsed / summaryBudgetLimit : null);
+  const summaryBudgetPaused =
+    Boolean(summaryBudget.paused) || (summaryBudgetRatio !== null && summaryBudgetRatio >= 1);
+  const summaryBudgetWarning =
+    Boolean(summaryBudget.warning) ||
+    summaryBudgetPaused ||
+    (summaryBudgetRatio !== null && summaryBudgetRatio >= 0.8);
+  const summaryModel = toRecord(metrics.model);
+  const summaryDegradedReasons: string[] = [];
+  if (Array.isArray(metrics.degradedReasons)) {
+    summaryDegradedReasons.push(...metrics.degradedReasons.map(String));
+  }
+  if (Array.isArray(summaryModel.degradedReasons)) {
+    summaryDegradedReasons.push(...summaryModel.degradedReasons.map(String));
+  }
+  if (summaryDegradedReasons.length === 0 && degradedReasons.length > 0) {
+    summaryDegradedReasons.push(...degradedReasons);
+  }
+  const summaryDegraded =
+    toBool(metrics.degraded) ||
+    toText(metrics.status).toLowerCase() === "degraded" ||
+    toBool(summaryModel.degraded) ||
+    toText(summaryModel.status).toLowerCase() === "degraded" ||
+    summaryDegradedReasons.length > 0 ||
+    summaryBudgetWarning ||
+    summaryBudgetPaused;
+  const summaryMetricsTiles: Array<{ label: string; value: string; detail?: string }> = [
+    { label: "事件", value: summaryEvents === null ? "—" : fmtNumber(summaryEvents) },
+    { label: "原始资讯", value: summaryPosts === null ? "—" : fmtNumber(summaryPosts) },
+    { label: "来源", value: summarySources === null ? "—" : fmtNumber(summarySources) },
+    {
+      label: "投递",
+      value: summaryDeliveriesTotal === null ? "—" : fmtNumber(summaryDeliveriesTotal),
+      detail:
+        Object.keys(summaryDeliveryStates).length > 0
+          ? `失败 ${toText(summaryDeliveryStates.failed, "—")} · 未知 ${toText(summaryDeliveryStates.unknown, "—")}`
+          : undefined,
+    },
+    {
+      label: "后台任务",
+      value: summaryJobsTotal === null ? "—" : fmtNumber(summaryJobsTotal),
+      detail:
+        Object.keys(summaryJobStates).length > 0
+          ? `排队 ${toText(summaryJobStates.queued, "—")} · 失败 ${toText(summaryJobStates.failed, "—")}`
+          : undefined,
+    },
+    {
+      label: "模型预算",
+      value:
+        summaryBudgetUsed !== null && summaryBudgetLimit !== null
+          ? `$${fmtNumber(summaryBudgetUsed, "0")} / $${fmtNumber(summaryBudgetLimit, "0")}`
+          : summaryBudgetRatio !== null
+            ? fmtRatio(summaryBudgetRatio, 0)
+            : "—",
+      detail: summaryBudgetPaused
+        ? "预算已用尽"
+        : summaryBudgetWarning
+          ? "超过 80% 告警线"
+          : summaryBudgetRatio !== null
+            ? `已用 ${fmtRatio(summaryBudgetRatio, 0)}`
+            : undefined,
+    },
+  ];
+  const metricsGeneratedAt = optionalText(metrics.generatedAt ?? metrics.generated_at);
+
   const refreshAll = async () => {
     healthQuery.refresh(); metricsQuery.refresh(); usageQuery.refresh(); jobsQuery.refresh();
     backupsQuery.refresh(); drillsQuery.refresh(); auditQuery.refresh(); setAuditVersion((value) => value + 1);
+    setDeliveryRefreshKey((value) => value + 1);
     await refreshSession();
   };
 
@@ -166,6 +300,91 @@ export default function AdminOpsPage() {
         )}
       </section>
 
+      <section className="page-stack" aria-labelledby="ops-metrics-heading">
+        <SectionHeading
+          id="ops-metrics-heading"
+          title="系统指标"
+          meta={
+            summaryDegraded || metricsGeneratedAt ? (
+              <>
+                {summaryDegraded ? (
+                  <StatusBadge tone="warning" label="降级运行" showIcon={false} />
+                ) : null}
+                {metricsGeneratedAt ? (
+                  <span className="num">更新于 {fmtDateTime(metricsGeneratedAt)}</span>
+                ) : null}
+              </>
+            ) : undefined
+          }
+          action={
+            <a
+              href="/api/v1/ops/metrics/prometheus"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="link inline-flex items-center gap-1 text-sm"
+            >
+              Prometheus 指标
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+            </a>
+          }
+        />
+        {metricsQuery.loading && !metricsQuery.data ? (
+          <LoadingState label="正在读取系统指标…" rows={3} />
+        ) : metricsQuery.error && !metricsQuery.data ? (
+          <ErrorState error={metricsQuery.error} compact onRetry={metricsQuery.refresh} />
+        ) : metricsQuery.error ? (
+          <InlineAlert variant="warning" title="刷新失败，显示的是上次内容">
+            {metricsQuery.error.message}
+          </InlineAlert>
+        ) : metricsQuery.data ? (
+          <Card size="compact" className="gap-3">
+            <CardContent className="space-y-3 px-4 pt-1 sm:px-5">
+              {summaryDegraded ? (
+                <InlineAlert variant="warning" title="系统存在降级项">
+                  {summaryDegradedReasons.length > 0
+                    ? summaryDegradedReasons.join("；")
+                    : summaryBudgetPaused
+                      ? "模型预算已用尽，非必要分析已暂停。"
+                      : summaryBudgetWarning
+                        ? "模型预算已超过 80% 告警线。"
+                        : "部分依赖处于降级状态。"}
+                </InlineAlert>
+              ) : null}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                {summaryMetricsTiles.map((tile) => (
+                  <div
+                    key={tile.label}
+                    className="rounded-xl border border-border bg-background/55 px-3 py-2.5"
+                  >
+                    <p className="text-xs text-muted-foreground">{tile.label}</p>
+                    <p className="num mt-0.5 break-words text-lg font-semibold leading-7 text-foreground">
+                      {tile.value}
+                    </p>
+                    {tile.detail ? (
+                      <p className="num mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                        {tile.detail}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">
+            暂无系统指标。
+          </p>
+        )}
+      </section>
+
+      <OpsDeliveriesPanel
+        refreshKey={deliveryRefreshKey}
+        onChanged={() => {
+          metricsQuery.refresh();
+          healthQuery.refresh();
+        }}
+      />
+
       <div className="grid gap-5 lg:grid-cols-2">
         <section className="page-stack" aria-labelledby="ops-budget-heading">
           <SectionHeading id="ops-budget-heading" title="模型成本与预算" meta="80% 告警 · 100% 暂停非必要分析" />
@@ -200,7 +419,7 @@ export default function AdminOpsPage() {
                 <CardContent className="space-y-2.5 px-4 pt-1">
                   <p className="text-sm font-semibold text-foreground">投递状态</p>
                   {Object.keys(deliveries).length === 0 ? <p className="text-xs text-muted-foreground">暂无投递记录。</p> : <div className="flex flex-wrap gap-1.5">{Object.entries(deliveries).map(([state, count]) => <span key={state} className={cn("chip", ["dead", "failed"].includes(state) && Number(count) > 0 && "border-destructive/35 text-destructive", state === "unknown" && Number(count) > 0 && "text-[var(--warning)]")}>{DELIVERY_STATE_LABELS[state] ?? state}：{String(count)}</span>)}</div>}
-                  <p className="text-xs leading-5 text-muted-foreground">结果未知（unknown）表示渠道已接收但回执无法确认，不会自动盲重发；单项重试请在投递记录接口对应的管理页处理。</p>
+                  <p className="text-xs leading-5 text-muted-foreground">结果未知（unknown）表示渠道已接收但回执无法确认，不会自动盲重发；可在上方「投递重试」处理其他失败项。</p>
                 </CardContent>
               </Card>
               <Card size="compact" className="gap-3">

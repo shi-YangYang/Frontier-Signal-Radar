@@ -38,9 +38,11 @@ import {
   eventTitle,
   normalizeEvents,
   optionalText,
+  toRecord,
 } from "@/lib/normalize";
 import { CommentsCard } from "./_components/comments-card";
 import { CorrectionsDrawer } from "./_components/corrections-drawer";
+import { AiAnalysisCard } from "./_components/ai-analysis-card";
 import { EventAside } from "./_components/event-aside";
 import { FactsCard } from "./_components/facts-card";
 import { ImpactsCard } from "./_components/impacts-card";
@@ -83,6 +85,8 @@ export default function EventDetailPage() {
 
   const detailQuery = useApi<unknown>(eventId ? `/events/${encodeURIComponent(eventId)}` : null);
   const detail = useMemo(() => parseEventDetail(detailQuery.data), [detailQuery.data]);
+  const detailRoot = toRecord(detailQuery.data);
+  const impactReason = optionalText(detailRoot.impactReason ?? detailRoot.impact_reason);
 
   const inlineRelated = detail?.related ?? [];
   const detailScope = optionalText(detail?.event.scopeId ?? detail?.event.scope_id) ?? scopeId;
@@ -335,7 +339,19 @@ export default function EventDetailPage() {
           onOpenEvidence={openEvidence}
         />
 
-        <ImpactsCard impacts={detail.impacts} />
+        <AiAnalysisCard
+          eventId={eventId}
+          evidence={detail.evidence}
+          onOpenEvidence={openEvidence}
+        />
+
+        <ImpactsCard
+          eventId={eventId}
+          scopeId={optionalText(event.scopeId ?? event.scope_id) ?? scopeId}
+          impacts={detail.impacts}
+          reason={impactReason}
+          onGenerated={reloadAfterAction}
+        />
 
         <RevisionsCard revisions={detail.revisions} currentRev={detail.currentRev} />
 
