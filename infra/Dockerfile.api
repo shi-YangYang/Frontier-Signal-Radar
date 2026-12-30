@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1.7
+# FSR API 镜像：FastAPI + Alembic。构建上下文为仓库根目录：
+#   docker build -f infra/Dockerfile.api -t fsr-api:local .
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app \
+    FSR_STORAGE_DIR=/app/data/files
+
+WORKDIR /app
+
+# 非 root 运行用户（固定 UID，便于卷权限排查）。
+RUN groupadd --system --gid 10001 fsr \
+    && useradd --system --uid 10001 --gid fsr --create-home --home-dir /home/fsr --shell /usr/sbin/nologin fsr
+
+# 依赖层单独缓存；psycopg 驱动 requirements 未包含，在此额外安装，不改 apps/api/requirements.txt。
+COPY apps/api/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt "psycopg[binary]==3.2.3"
+
+# 镜像布局：apps/api 的内容平铺到 /app（app/、alembic/、alembic.ini 等）。
+COPY apps/api/ /app/
+COPY workers/ /app/workers/
+COPY packages/ /app/packages/
+COPY scripts/ /app/scripts/
+COPY infra/docker-entrypoint-api.sh /usr/local/bin/fsr-entrypoint-api.sh
+
+RUN chmod +x /usr/local/bin/fsr-entrypoint-api.sh \
+    && (chmod +x /app/scripts/*.sh 2>/dev/null || true)
+RUN mkdir -p /app/data/files /app/data/backups \
+    && chown -R fsr:fsr /app /home/fsr
+
+USER fsr
+
+EXPOSE 8000
+VOLUME ["/app/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+
+ENTRYPOINT ["/usr/local/bin/fsr-entrypoint-api.sh"]

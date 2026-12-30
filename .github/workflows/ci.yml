@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+    branches: [master, dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API tests (Python 3.11)
+    runs-on: ubuntu-latest
+    env:
+      FSR_ENV: test
+      FSR_SECRET_KEY: ci-only-not-a-real-secret
+      FSR_DATABASE_URL: sqlite:///./data/ci-test.sqlite3
+      FSR_DEMO_DATA: "0"
+      FSR_ALLOW_DEFAULT_ADMIN: "0"
+      FSR_MODEL_ENABLED: "false"
+      FSR_SCHEDULER_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: apps/api/requirements.txt
+
+      - name: Install API dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r apps/api/requirements.txt
+
+      - name: Run API tests
+        run: python -m pytest tests/api -q
+
+  web:
+    name: Web typecheck and build (Node 22)
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      FSR_API_BASE_URL: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci --prefix apps/web
+
+      - name: Typecheck
+        run: npm --prefix apps/web run typecheck
+
+      - name: Build
+        run: npm --prefix apps/web run build

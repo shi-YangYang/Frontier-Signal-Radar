@@ -1,0 +1,179 @@
+# 部署指南
+
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（46 项）、前端 typecheck/build、空 SQLite 库 Alembic 升级与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
+
+## 1. 前置条件
+
+- Docker Engine 24+，Docker Compose v2（建议 2.24+，以支持 `env_file.required: false`；启用 BuildKit，默认已启用）。`Dockerfile.*.dockerignore` 为 BuildKit 专用忽略文件。
+- 域名（生产）、TLS 证书与 HTTPS 终结（云负载均衡/网关，或自行启用 Nginx 443）。
+- 宿主机端口：默认 `8080`（HTTP 预览）与 `8443`（预留给 443 映射，可改）；数据库/Redis/API/Web 端口默认不映射到宿主机。
+- 资源建议：≥ 4 vCPU / 8 GB 内存 / 40 GB 磁盘（试运行档，容量需按实际负载压测）。
+
+## 2. 快速启动本地栈
+
+```bash
+cp infra/.env.example infra/.env
+# 编辑 infra/.env：至少替换 FSR_SECRET_KEY 与 POSTGRES_PASSWORD；不要提交该文件
+docker compose -f infra/docker-compose.yml up -d --build
+docker compose -f infra/docker-compose.yml ps
+curl -fsS http://localhost:8080/health
+```
+
+- 成功标志：`postgres`、`redis`、`api`、`worker`、`beat`、`web`、`nginx` 均为 `running`，且带健康检查的服务为 `healthy`；`/health` 返回 API 健康响应；浏览器打开 <http://localhost:8080> 进入登录页（未登录访问业务页面跳转登录）。
+- 容器启动顺序：`postgres`/`redis` 健康 → `api` 执行 `alembic upgrade head` 后启动 Uvicorn → `worker`/`beat`/`web` 等 `api` 健康后启动 → `nginx` 等 `api`/`web` 健康。
+- 首次使用无账号：按第 5 节创建管理员；演示数据按第 6 节显式开启（生产默认关闭）。
+- 常用运维命令（均在仓库根目录执行）：
+
+```bash
+docker compose -f infra/docker-compose.yml logs -f api worker beat
+docker compose -f infra/docker-compose.yml exec api python -m app.seed
+docker compose -f infra/docker-compose.yml down            # 停止，保留数据卷
+docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（危险，仅测试环境）
+```
+
+## 3. 生产配置必填项
+
+在 `infra/.env`（仅部署机持有，权限 600）中至少确认：
+
+| 变量 | 生产要求 |
+| --- | --- |
+| `FSR_ENV` | `production` |
+| `FSR_SECRET_KEY` | 随机高熵值（如 `openssl rand -hex 32`），不得沿用模板值 |
+| `POSTGRES_PASSWORD` | 强口令；同时被 Compose 拼入 `FSR_DATABASE_URL` |
+| `FSR_DEMO_DATA` | `0`（演示数据会写入虚构新闻与公开演示口令） |
+| `FSR_ALLOW_DEFAULT_ADMIN` | `0`；用 `scripts/create_admin.py` 创建首个管理员 |
+| `FSR_ADMIN_EMAIL` / `FSR_ADMIN_PASSWORD` | 仅初始化使用；口令不要写入仓库；也可留空走交互输入 |
+| `FSR_CORS_ORIGINS` | 实际对外来源（如 `https://radar.example.com`）；同源 Nginx 部署下影响较小 |
+| `FSR_ALLOWED_OUTBOUND_HOSTS` | 仅列入获批抓取的域名，逗号分隔；为空=禁止所有外网采集 |
+| `FSR_HTTP_PORT` / `FSR_HTTPS_PORT` | 按网关与防火墙调整；不要将 8000/3000/5432/6379 暴露公网 |
+| `FSR_AUTH_LOCAL_ENABLED` | 至少保留一种可用登录方式；关闭本地登录前必须确认 OIDC 已可用 |
+| `FSR_OIDC_*` | 仅在真实 IdP 联调通过后启用；当前基线未包含完整 OIDC 回调验证 |
+| `FSR_MODEL_*` | 未配置真实网关适配器前保持 `FSR_MODEL_ENABLED=false`（离线规则抽取） |
+| `FSR_EXTERNAL_DELIVERY_ENABLED` | 保持 `false`；仓库不含真实外部渠道发送适配器 |
+
+同时建议：宿主机防火墙仅开放网关端口；`infra/.env` 不进入版本控制（已在 `.gitignore`）；定期轮换数据库口令与会话密钥（轮换会话密钥会使现有会话失效）。
+
+## 4. Nginx 路由与 HTTPS
+
+- `infra/nginx.conf`（挂载为 `/etc/nginx/conf.d/default.conf`）：
+  - `GET /health` → `api:8000/health`（探活，不经过前端）；
+  - `/api/` → `api:8000`（保留 Host、`X-Forwarded-For`、`X-Forwarded-Proto`，关闭代理缓冲，读超时 120s）；
+  - 其余 `/` → `web:3000`（支持 WebSocket 升级头）。
+  - 已配置 `client_max_body_size 10m`、gzip、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy` 与 `server_tokens off`。
+- **HTTPS**：推荐在外部网关/云 LB 终结 TLS 并转发到 Nginx 的 `FSR_HTTP_PORT`；或参考 `infra/nginx-tls.conf.example`，将证书挂载到 `/etc/nginx/certs/{fullchain,privkey}.pem` 并以它替换 `nginx.conf` 的挂载，同时映射 443。示例包含 80→443 跳转、TLS 1.2/1.3、HSTS。
+- 开启 HTTPS 后，确保反向代理传入 `X-Forwarded-Proto: https`；API 在 `FSR_ENV=production` 时会为会话 Cookie 设置 `Secure`（本地/测试环境为 false 以便 HTTP 调试）。
+- 启用 Nginx 访问日志时，注意查询串可能含搜索词；建议日志保留期与访问控制遵循组织策略（默认 Compose 日志 `json-file` 10MB × 3 轮转）。
+
+## 5. 数据库迁移
+
+- API 容器入口 `/usr/local/bin/fsr-entrypoint-api.sh` 在启动 Uvicorn 前执行 `alembic upgrade head`（失败重试 10 次，每次 3 秒）。
+- 手动执行（容器内）：`docker compose -f infra/docker-compose.yml exec api alembic upgrade head`
+- 本地非容器：`.venv/bin/alembic -c apps/api/alembic.ini upgrade head`
+- Compose 设置 `FSR_AUTO_CREATE=0`，不依赖 `create_all`；测试环境才使用 `create_all`。迁移脚本位于 `apps/api/alembic/versions/`。
+
+## 6. 管理员初始化与演示数据
+
+**创建首个管理员（推荐）**：数据库为空时执行（密码从环境变量或交互终端读取，不会打印）：
+
+```bash
+docker compose -f infra/docker-compose.yml exec api \
+  python scripts/create_admin.py --email admin@frontier.local
+# 或：docker compose ... exec -e FSR_ADMIN_PASSWORD='<强口令>' api python scripts/create_admin.py --email ...
+```
+
+脚本在已存在任何用户时拒绝执行；现有管理员应通过管理后台授权新管理员。管理员默认加入默认组织的基础成员身份，但**不会**自动获得受限正文的读权。
+
+**演示数据（仅测试/演示环境）**：`FSR_DEMO_DATA=1` 才会写入虚构的白桦云/云舟情景与 7 个演示账号：
+
+```bash
+docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
+  python scripts/seed_demo.py
+```
+
+`scripts/seed_demo.py` 在 `FSR_DEMO_DATA` 不为真时拒绝执行；演示口令与账号清单见 [`docs/demo.md`](demo.md)。生产环境保持 `FSR_DEMO_DATA=0`，且不要执行上述命令。
+
+**默认管理员开关**：`FSR_ALLOW_DEFAULT_ADMIN=1` 且设置 `FSR_ADMIN_PASSWORD` 时，`python -m app.seed` 也会创建/提升默认管理员；生产建议保持关闭并使用上面的显式脚本。
+
+## 7. 企业集成接入边界（未配置时明确不可用）
+
+| 能力 | 当前基线 | 接入要求 |
+| --- | --- | --- |
+| OIDC / SSO | 配置项与界面入口约定已留出；未配置时登录页不显示入口、接口返回不可用 | 需对接真实 IdP，验证回调、租户/离职成员拒绝与审计脱敏（AC-05）；**需环境联调** |
+| LDAP / 企业目录同步 | **尚未实现**，界面明确不可用 | 需企业目录与同步策略后另立实现 |
+| 外部模型网关 | 默认关闭；开启后离线抽取仍使用 `offline-rules`，`AnalysisRun.validation.externalModelUsed=false`；无真实外部调用代码 | 需实现提供方适配器、出站白名单、预算与评测集（AC-53）；**需环境联调** |
+| 外部通知渠道（飞书/企业微信/钉钉/邮件等） | 无真实发送适配器；未批准/未启用/未实现时 Delivery 记 `failed` 与回执，不伪造成功 | 需渠道凭据引用、审批开关与发送/回执适配器；**需环境联调**（AC-42） |
+| 真实采集源 | 仅 `FSR_ALLOWED_OUTBOUND_HOSTS` 白名单内的公网地址可抓取；默认空=全部失败并累计健康失败 | 部署方按许可与授权配置来源与白名单 |
+
+## 8. 备份与恢复
+
+> 当前仓库只提供 `Backup` 记录/接口与 `run_restore_drill` 检查清单记录，**不自动执行 pg_dump/文件归档**；生产备份需由部署方定时任务执行，并定期做隔离恢复演练。
+
+**备份（示例，在仓库根目录）**：
+
+```bash
+mkdir -p backups
+docker compose -f infra/docker-compose.yml exec -T postgres \
+  pg_dump -U "${POSTGRES_USER:-fsr}" -d "${POSTGRES_DB:-fsr}" -Fc > "backups/fsr-db-$(date +%Y%m%d%H%M).dump"
+docker run --rm -v fsr_fsrdata:/data:ro -v "$PWD/backups":/backup alpine \
+  tar czf "/backup/fsr-files-$(date +%Y%m%d%H%M).tgz" -C /data .
+```
+
+- 同时备份 `infra/.env`（离线加密保存）与当前镜像版本/提交 SHA；记录校验和（`sha256sum backups/*`）。
+- 卷名可通过 `docker volume ls | grep fsr` 确认；Compose 项目名为 `fsr`。
+
+**恢复到隔离环境（先验证，勿直接覆盖生产）**：
+
+1. 准备同版本代码/镜像与空白数据卷，启动 `postgres` 与 `redis` 并使 Postgres 健康。
+2. 执行 `docker compose exec -T postgres pg_restore --clean --if-exists -U <user> -d <db> < backups/fsr-db-*.dump`（或对空库直接 `pg_restore`）。
+3. 将文件归档解压回 `fsrdata` 卷（`docker run --rm -v fsr_fsrdata:/data -v "$PWD/backups":/backup alpine sh -c 'rm -rf /data/* && tar xzf /backup/fsr-files-*.tgz -C /data'`）。
+4. 启动 `api`（入口自动 `alembic upgrade head`）→ `worker/beat/web/nginx`；核对 `/health`、登录、关键页面。
+5. **安全核对**：恢复后按当前成员/角色重算可见性；撤销离职人员会话（`sessions.revoked_at` 或递增 `policy_version`）；确认停用账号、撤权对象与已删除内容不会复活；清理缓存/派生搜索块需重建时执行对应维护任务；禁用真实外发后再逐步恢复。
+6. 记录备份年龄、校验和、恢复耗时（RPO/RTO）与检查项到运维记录。可用 `docker compose exec worker python -c "from workers.jobs import run_restore_drill; print(run_restore_drill('<backup_id>'))"` 生成 `RestoreDrill` 检查记录（**仅记录元数据，不执行恢复**）。
+
+## 9. 健康检查
+
+- API：`GET /health`（存活）与 `GET /ready`（就绪，数据库不可用时 503），同时提供 `/api/v1/health`、`/api/v1/ready`；容器内 `http://127.0.0.1:8000/health`，经 Nginx `http://localhost:8080/health`。
+- Compose：`docker compose -f infra/docker-compose.yml ps`；Postgres `pg_isready`、Redis `redis-cli ping`、Web `GET /`、Nginx `GET /health` 均配置了健康检查。
+- 运行中心（管理员）：`/admin/ops` 查看轮询、队列、投递、模型用量、备份与审计（依赖后端接口）。
+- 指标与告警阈值见 [`docs/operations.md`](operations.md)。
+
+## 10. 升级与回滚
+
+**升级**：
+
+1. 阅读变更与迁移说明；备份数据库、`fsrdata` 卷与 `infra/.env`。
+2. 拉取/构建新镜像（建议先打旧镜像 tag 便于回退）：`docker compose -f infra/docker-compose.yml build`。
+3. 在维护窗口执行 `docker compose -f infra/docker-compose.yml up -d`；API 入口自动执行迁移，观察健康检查与日志。
+4. 验证 `/health`、登录、今日/事件/搜索/规则预演/投递等关键路径；记录版本与验收结果。
+
+**回滚**：
+
+- 应用层：用升级前镜像 tag 重新 `up -d`。
+- 数据层：Alembic 迁移默认只向前；若新迁移不向后兼容，停止写入后用升级前备份在隔离环境验证，再按第 8 节恢复。**不要依赖 `alembic downgrade` 作为唯一回滚手段**。
+- 失败时先停止 `worker`/`beat` 防止继续投递，再处理 API 与数据。
+
+## 11. 纯本地开发（不使用 Docker）
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r apps/api/requirements.txt
+.venv/bin/alembic -c apps/api/alembic.ini upgrade head
+.venv/bin/uvicorn app.main:app --app-dir apps/api --reload       # http://127.0.0.1:8000
+
+npm ci --prefix apps/web
+npm --prefix apps/web run dev                                    # http://127.0.0.1:3000
+```
+
+- 或一键：`bash scripts/dev-up.sh`（使用 `.venv`、SQLite 默认 `./data/fsr.sqlite3`，同时启动 API 与 Web；`FSR_API_BASE_URL` 默认指向本地 API）。
+- 本地 `.env` 可选（仓库根或进程环境）；不设时使用后端默认值（SQLite、`offline-rules`、无外网、无外部渠道）。
+- 校验：`bash scripts/verify.sh`（后端 pytest、前端 typecheck/build、worker 语法、shell 语法、Compose 配置）。
+- 注意：本机若为 Python 3.9 + LibreSSL 可能缺少 `hashlib.scrypt`；后端已提供 PBKDF2 回退（可用时仍优先 scrypt），或使用 Docker 的 Python 3.11 镜像。
+
+## 12. 已知未在本地验证 / 待联调项
+
+- 实际 `docker compose build` / 整套 `up`、PostgreSQL 迁移与 pgvector 镜像拉取、Redis/Celery worker/beat 真实链路。
+- Nginx 容器内配置加载与 TLS（`infra/nginx-tls.conf.example` 未实际加载测试）。
+- OIDC/LDAP、真实模型网关与预算计费、外部通知渠道、真实公网来源采集（受白名单与授权约束）。
+- 代理头信任范围：当前 `uvicorn --proxy-headers` 信任所有来源（仅因 API 端口不对外暴露）；若改变网络拓扑需通过 `FSR_FORWARDED_ALLOW_IPS` 限制为实际反向代理地址。生产 HTTPS 下 Cookie 已带 `Secure`，仍须确认网关传递 `X-Forwarded-Proto`。
+- 容量指标（50 并发、50 万资讯）、备份自动化与实测 RPO/RTO、故障演练（AC-54～57）。
+- 详见 [`docs/acceptance-status.md`](acceptance-status.md)。
