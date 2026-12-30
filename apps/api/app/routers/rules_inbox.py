@@ -52,7 +52,7 @@ from ..policy import can_action, can_read, readable_condition
 from ..security import ApiError, get_current_user
 from ..serializers import delivery_dict, inbox_item_dict, rule_dict
 from ..services import delivery as delivery_service
-from ..services import rules_engine
+from ..services import rules_engine, runtime_policy
 from ..services.rules_engine import RuleValidationError, validate_predicate
 
 router = APIRouter()
@@ -120,7 +120,7 @@ def _prepare_destinations(db: DBSession, user, scope_id: str, destinations: Any)
         )
         items = [{"kind": "in_app", "channelId": channel.id if channel else None}]
     prepared = []
-    settings = get_settings()
+    external_delivery_enabled = runtime_policy.external_delivery_status(db)["enabled"]
     for dest in items:
         kind = str(dest.get("kind") or "in_app")
         if kind not in RULE_KINDS:
@@ -138,7 +138,7 @@ def _prepare_destinations(db: DBSession, user, scope_id: str, destinations: Any)
                 raise validation_error("destinations", "通知渠道类型与目标 kind 不一致。", "invalid")
         if kind != "in_app":
             # External destinations must be explicitly configured, enabled and approved.
-            if channel is None or not channel.enabled or not channel.approved or not settings.external_delivery_enabled:
+            if channel is None or not channel.enabled or not channel.approved or not external_delivery_enabled:
                 raise ApiError(
                     422, "DESTINATION_NOT_APPROVED",
                     "外部渠道未启用、未审批或未开启外部投递开关，不能作为发送目标；可先保存为站内通知。",
@@ -707,8 +707,7 @@ def retry_delivery(
                 db.commit()
                 raise ApiError(403, "NO_ACCESS", "收件人已无权查看该内容，重试已取消。")
         if channel is None or channel.kind != "in_app":
-            settings = get_settings()
-            if channel is None or not channel.enabled or not channel.approved or not settings.external_delivery_enabled:
+            if channel is None or not channel.enabled or not channel.approved or not runtime_policy.external_delivery_status(db)["enabled"]:
                 raise ApiError(409, "CHANNEL_NOT_APPROVED", "外部渠道未启用、未审批或未开启外部投递；未执行重试。")
             delivery.state = "pending"
             delivery.next_attempt_at = now

@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 // beui.dev/components/motion/theme-toggle
 
 import { Moon, Sun } from "lucide-react";

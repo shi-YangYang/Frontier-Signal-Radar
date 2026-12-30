@@ -1,7 +1,7 @@
 """initial fsr schema
 
 Revision ID: 0a943aa6c2ad
-Revises: 
+Revises:
 Create Date: 2026-12-30 17:17:39.020609
 """
 from typing import Sequence, Union

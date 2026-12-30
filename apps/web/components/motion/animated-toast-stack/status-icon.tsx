@@ -1,3 +1,4 @@
+// beui.dev — MIT (github.com/starc007/ui-components)
 import type { ToastStatus } from "./types";
 
 // The glyph is filled with the status colour; its mark is cut out in the

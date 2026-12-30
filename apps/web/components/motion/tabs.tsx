@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 // beui.dev/components/motion/tabs
 
 import { cancelFrame, frame, motion, MotionConfig, useReducedMotion, useSpring, type MotionValue, type Transition } from "motion/react";

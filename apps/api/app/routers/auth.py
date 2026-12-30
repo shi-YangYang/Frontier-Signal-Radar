@@ -74,6 +74,8 @@ def _audit_login_failure(db: DBSession, request: Request, email: str) -> None:
 
 @router.post("/auth/login")
 def login(request: Request, payload: dict = Body(default={}), db: DBSession = Depends(get_db)):
+    if not get_settings().auth_local_enabled:
+        raise ApiError(403, "LOCAL_LOGIN_DISABLED", "本地账号登录已关闭。")
     data = body_dict(payload)
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
@@ -92,7 +94,7 @@ def login(request: Request, payload: dict = Body(default={}), db: DBSession = De
     db.commit()
     settings = get_settings()
     response = JSONResponse(wrap({"user": _user_payload(db, user), "csrfToken": session.csrf_token}, request))
-    set_session_cookies(response, raw_token, session.csrf_token, settings.session_ttl_hours * 3600)
+    set_session_cookies(response, raw_token, session.csrf_token, settings.session_ttl_hours * 3600, db=db)
     return response
 
 
@@ -110,7 +112,7 @@ def logout(request: Request, user: User = Depends(get_current_user), db: DBSessi
         audit_event(db, request, user, "auth.logout", "session", session.id, result="ok", diff={})
         db.commit()
     response = JSONResponse(wrap({"loggedOut": True}, request))
-    clear_session_cookies(response)
+    clear_session_cookies(response, db=db)
     return response
 
 
@@ -360,57 +362,61 @@ def disable_user(
         if not active_admins:
             raise ApiError(409, "LAST_ADMIN", "不能停用最后一个有效管理员。")
     now = utcnow()
-    target.status = "disabled"
-    target.policy_version = int(target.policy_version or 1) + 1
-    db.flush()
-    # Revoke sessions immediately (commit is inside the shared helper).
-    revoke_sessions(db, target.id)
-    cancelled_jobs = 0
-    stuck_jobs = db.scalars(select(Job).where(Job.status.in_(["queued", "running"]))).all()
-    payload_keys = {"userId", "assigneeId", "ownerId", "recipientUserId", "createdBy", "created_by"}
-    for job in stuck_jobs:
-        job_payload = job.payload if isinstance(job.payload, dict) else {}
-        references_user = job.created_by == target.id or any(job_payload.get(k) == target.id for k in payload_keys)
-        if references_user:
-            job.status = "cancelled"
-            job.error = "用户已停用，排队/运行中的任务已取消。"
-            job.lease_until = None
-            cancelled_jobs += 1
-    reassigned_tasks = 0
-    tasks = db.scalars(select(Task).where(Task.assignee_id == target.id, Task.status.in_(["open", "in_progress", "blocked"]))).all()
-    for task in tasks:
-        before = {"assigneeId": task.assignee_id, "status": task.status}
-        task.assignee_id = None
-        task.version = int(task.version or 1) + 1
-        db.add(TaskHistory(task_id=task.id, actor_id=admin.id, action="unassigned", before=before, after={"assigneeId": None, "status": task.status}, reason="用户停用，待办转交待分配"))
-        notify_user(
-            db,
-            task.creator_id,
-            kind="todo",
-            title=f"待办待转交：{task.title}",
-            body="原负责人账号已停用，任务已转为待分配，请重新指派。",
-            task_id=task.id,
-            event_id=task.event_id,
-            dedupe_key=f"task:{task.id}:unassigned:v{task.version}",
-            reason={"taskId": task.id, "reason": "assignee_disabled"},
+    try:
+        target.status = "disabled"
+        target.policy_version = int(target.policy_version or 1) + 1
+        # Session revocation, job cancellation, task reassignment, delivery cancellation
+        # and the audit row must commit or roll back as one unit.
+        revoke_sessions(db, target.id)
+        cancelled_jobs = 0
+        stuck_jobs = db.scalars(select(Job).where(Job.status.in_(["queued", "running"]))).all()
+        payload_keys = {"userId", "assigneeId", "ownerId", "recipientUserId", "createdBy", "created_by"}
+        for job in stuck_jobs:
+            job_payload = job.payload if isinstance(job.payload, dict) else {}
+            references_user = job.created_by == target.id or any(job_payload.get(k) == target.id for k in payload_keys)
+            if references_user:
+                job.status = "cancelled"
+                job.error = "用户已停用，排队/运行中的任务已取消。"
+                job.lease_until = None
+                cancelled_jobs += 1
+        reassigned_tasks = 0
+        tasks = db.scalars(select(Task).where(Task.assignee_id == target.id, Task.status.in_(["open", "in_progress", "blocked"]))).all()
+        for task in tasks:
+            before = {"assigneeId": task.assignee_id, "status": task.status}
+            task.assignee_id = None
+            task.version = int(task.version or 1) + 1
+            db.add(TaskHistory(task_id=task.id, actor_id=admin.id, action="unassigned", before=before, after={"assigneeId": None, "status": task.status}, reason="用户停用，待办转交待分配"))
+            notify_user(
+                db,
+                task.creator_id,
+                kind="todo",
+                title=f"待办待转交：{task.title}",
+                body="原负责人账号已停用，任务已转为待分配，请重新指派。",
+                task_id=task.id,
+                event_id=task.event_id,
+                dedupe_key=f"task:{task.id}:unassigned:v{task.version}",
+                reason={"taskId": task.id, "reason": "assignee_disabled"},
+            )
+            reassigned_tasks += 1
+        cancelled_deliveries = 0
+        deliveries = db.scalars(
+            select(Delivery).where(
+                Delivery.recipient_user_id == target.id,
+                Delivery.state.in_(["pending", "scheduled", "retry_wait", "sending"]),
+            )
+        ).all()
+        for delivery in deliveries:
+            delivery.state = "cancelled"
+            delivery.last_error = "收件人已停用，待发消息已取消。"
+            cancelled_deliveries += 1
+        audit_event(
+            db, request, admin, "user.disable", "user", target.id, result="ok",
+            diff={"policyVersion": target.policy_version, "cancelledJobs": cancelled_jobs, "reassignedTasks": reassigned_tasks, "cancelledDeliveries": cancelled_deliveries},
         )
-        reassigned_tasks += 1
-    cancelled_deliveries = 0
-    deliveries = db.scalars(
-        select(Delivery).where(
-            Delivery.recipient_user_id == target.id,
-            Delivery.state.in_(["pending", "scheduled", "retry_wait", "sending"]),
-        )
-    ).all()
-    for delivery in deliveries:
-        delivery.state = "cancelled"
-        delivery.last_error = "收件人已停用，待发消息已取消。"
-        cancelled_deliveries += 1
-    audit_event(
-        db, request, admin, "user.disable", "user", target.id, result="ok",
-        diff={"policyVersion": target.policy_version, "cancelledJobs": cancelled_jobs, "reassignedTasks": reassigned_tasks, "cancelledDeliveries": cancelled_deliveries},
-    )
-    db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     payload_out = _user_payload(db, target)
     payload_out.update({
         "alreadyDisabled": False,

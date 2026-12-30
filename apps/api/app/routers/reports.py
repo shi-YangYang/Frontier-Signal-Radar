@@ -81,9 +81,63 @@ def _audience(db: DBSession, report: Report, edition: ReportEdition) -> Tuple[st
 
 def _can_read_edition(db: DBSession, user, report: Report, edition: ReportEdition) -> bool:
     scope_id, classification = _audience(db, report, edition)
-    if edition.status in PUBLISHED_STATES:
-        return can_read(db, user, scope_id=scope_id, classification=classification, owner_id=report.owner_id, object_type="report", object_id=report.id)
-    return can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id)
+    return can_read(
+        db,
+        user,
+        scope_id=scope_id,
+        classification=classification,
+        owner_id=report.owner_id,
+        object_type="report",
+        object_id=report.id,
+    )
+
+
+def _can_read_report_scope(db: DBSession, user, report: Report) -> bool:
+    return can_read(
+        db,
+        user,
+        scope_id=report.scope_id,
+        classification=report.classification,
+        owner_id=report.owner_id,
+        object_type="report",
+        object_id=report.id,
+    )
+
+
+def _safe_edition_payload(db: DBSession, user, report: Report, edition: ReportEdition) -> dict:
+    data = edition_dict(db, edition)
+    merged_id = edition.merged_into_edition_id
+    if merged_id:
+        target = db.get(ReportEdition, merged_id)
+        if target is None or not _can_read_edition(db, user, report, target):
+            data["mergedIntoEditionId"] = None
+    return data
+
+
+def _safe_report_payload(
+    db: DBSession,
+    user,
+    report: Report,
+    *,
+    include_editions: bool = True,
+) -> dict:
+    """Serialize a report with every edition filtered by the caller's current rights."""
+    data = report_dict(db, report, include_editions=False)
+    current = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+    current_readable = current is not None and _can_read_edition(db, user, report, current)
+    data["currentEdition"] = _safe_edition_payload(db, user, report, current) if current_readable else None
+    if current is not None and not current_readable:
+        data["currentEditionId"] = None
+    if include_editions:
+        editions = db.scalars(
+            select(ReportEdition).where(ReportEdition.report_id == report.id).order_by(ReportEdition.rev.desc())
+        ).all()
+        data["editions"] = [
+            _safe_edition_payload(db, user, report, edition)
+            for edition in editions
+            if _can_read_edition(db, user, report, edition)
+        ]
+    return data
 
 
 def _can_view_report(db: DBSession, user, report: Report) -> bool:
@@ -91,6 +145,15 @@ def _can_view_report(db: DBSession, user, report: Report) -> bool:
     if edition is not None:
         return _can_read_edition(db, user, report, edition)
     return can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id)
+
+
+def _can_access_report_for_plan(db: DBSession, user, report: Report) -> bool:
+    if not _can_read_report_scope(db, user, report):
+        return False
+    current = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+    if current is not None:
+        return _can_read_edition(db, user, report, current)
+    return _can_view_report(db, user, report)
 
 
 def _can_edit_report(db: DBSession, user, report: Report) -> bool:
@@ -210,11 +273,23 @@ def list_reports(
         visible.append(report)
     items = []
     for report in visible[:limit_value]:
-        d = report_dict(db, report, include_editions=False)
+        d = _safe_report_payload(db, user, report, include_editions=False)
         edition = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
-        d["currentEdition"] = edition_dict(db, edition) if edition and _can_read_edition(db, user, report, edition) else None
-        d["canEdit"] = _can_edit_report(db, user, report) and edition is not None and edition.status in ("draft", "rejected")
-        d["canReview"] = has_review_role(db, user, report.scope_id) and edition is not None and (edition.author_id != user.id)
+        edition_readable = edition is not None and _can_read_edition(db, user, report, edition)
+        d["canEdit"] = _can_edit_report(db, user, report) and edition_readable and edition.status in ("draft", "rejected")
+        d["canReview"] = (
+            edition_readable
+            and edition.author_id != user.id
+            and has_review_role(
+                db,
+                user,
+                report.scope_id,
+                classification=report.classification,
+                owner_id=report.owner_id,
+                object_type="report",
+                object_id=report.id,
+            )
+        )
         items.append(d)
     return wrap({"items": items, "total": len(visible)}, request)
 
@@ -295,7 +370,7 @@ def create_report(
             diff={"editionId": edition.id, "rev": 1, "kind": kind, "inputRefCount": len(input_refs), "audienceScopeId": aud_scope_id, "audienceClassification": aud_class},
         )
         db.commit()
-        return wrap(report_dict(db, report), request), 201
+        return wrap(_safe_report_payload(db, user, report), request), 201
 
     return idempotent(db, user, request, "report.create", data, handler)
 
@@ -309,38 +384,73 @@ def get_report(
     db: DBSession = Depends(get_db),
 ):
     report = _get_report_or_404(db, report_id)
+    current = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
     requested_edition = None
     if editionId:
         requested_edition = _get_edition_for_report(db, report, editionId)
         if not _can_read_edition(db, user, report, requested_edition):
             raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-    elif not _can_view_report(db, user, report):
+    elif current is None:
+        if not _can_read_report_scope(db, user, report):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    elif not _can_read_edition(db, user, report, current):
         raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-    current = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
-    can_scope = can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id)
-    data = report_dict(db, report, include_editions=False)
-    all_editions = db.scalars(select(ReportEdition).where(ReportEdition.report_id == report.id).order_by(ReportEdition.rev.desc())).all()
-    visible_editions = [edition_dict(db, e) for e in all_editions if can_scope or _can_read_edition(db, user, report, e)]
-    if current is not None and not (can_scope or _can_read_edition(db, user, report, current)):
-        data["currentEdition"] = None
-    data["editions"] = visible_editions
-    data["canEdit"] = _can_edit_report(db, user, report) and current is not None and current.status in ("draft", "rejected")
-    data["canReview"] = has_review_role(db, user, report.scope_id) and current is not None and current.author_id != user.id
-    data["visibility"] = {
-        "scopeId": (current.audience_scope_id or report.scope_id) if current else report.scope_id,
-        "classification": (current.audience_classification or report.classification) if current else report.classification,
-        "status": current.status if current else report.status,
-    }
+    data = _safe_report_payload(db, user, report, include_editions=True)
+    current_readable = current is not None and _can_read_edition(db, user, report, current)
+    data["canEdit"] = (
+        current_readable
+        and _can_edit_report(db, user, report)
+        and current.status in ("draft", "rejected")
+    )
+    data["canReview"] = (
+        current_readable
+        and current.author_id != user.id
+        and has_review_role(
+            db,
+            user,
+            report.scope_id,
+            classification=report.classification,
+            owner_id=report.owner_id,
+            object_type="report",
+            object_id=report.id,
+        )
+    )
+    if current is not None:
+        data["visibility"] = (
+            {
+                "scopeId": current.audience_scope_id or report.scope_id,
+                "classification": current.audience_classification or report.classification,
+                "status": current.status,
+            }
+            if current_readable
+            else None
+        )
+    else:
+        data["visibility"] = {
+            "scopeId": report.scope_id,
+            "classification": report.classification,
+            "status": report.status,
+        }
     if requested_edition is not None:
+        merged_target = (
+            db.get(ReportEdition, requested_edition.merged_into_edition_id)
+            if requested_edition.merged_into_edition_id
+            else None
+        )
+        merged_readable = bool(
+            merged_target is not None and _can_read_edition(db, user, report, merged_target)
+        )
         data["requestedEdition"] = {
             "id": requested_edition.id, "rev": requested_edition.rev, "status": requested_edition.status,
-            "mergedIntoEditionId": requested_edition.merged_into_edition_id,
+            "mergedIntoEditionId": requested_edition.merged_into_edition_id if merged_readable else None,
             "audienceScopeId": requested_edition.audience_scope_id,
             "audienceClassification": requested_edition.audience_classification,
         }
-        if requested_edition.merged_into_edition_id:
-            data["redirectedToEditionId"] = requested_edition.merged_into_edition_id
-            data["supersededNotice"] = f"版本 v{requested_edition.rev} 已被更正；当前有效版本为 v{db.get(ReportEdition, requested_edition.merged_into_edition_id).rev if db.get(ReportEdition, requested_edition.merged_into_edition_id) else '?'}。"
+        if merged_readable and merged_target is not None:
+            data["redirectedToEditionId"] = merged_target.id
+            data["supersededNotice"] = f"版本 v{requested_edition.rev} 已被更正；当前有效版本为 v{merged_target.rev}。"
+        elif requested_edition.merged_into_edition_id:
+            data["supersededNotice"] = "该版本已被后续版本取代；后续版本当前不可见。"
     return wrap(data, request)
 
 
@@ -355,10 +465,12 @@ def patch_report(
     data = body_dict(payload)
     report = _get_report_or_404(db, report_id)
     if not _can_edit_report(db, user, report):
-        if not can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
+        if not _can_read_report_scope(db, user, report):
             raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
         raise ApiError(403, "FORBIDDEN", "只有报告作者/所有者或团队负责人可以修改草稿。")
     edition = _get_edition_for_report(db, report, pick(data, "editionId", "edition_id"))
+    if not _can_read_edition(db, user, report, edition):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     if edition.id != report.current_edition_id:
         raise ApiError(409, "REPORT_NOT_EDITABLE", "只能修改当前版本。")
     if edition.status not in ("draft", "rejected"):
@@ -378,14 +490,28 @@ def patch_report(
         report.updated_at = utcnow()
         audit_event(db, request, user, "report.update", "report_edition", edition.id, scope_id=report.scope_id, diff={"fields": changed, "version": edition.version, "rev": edition.rev})
         db.commit()
-        return wrap(report_dict(db, report), request), 200
+        return wrap(_safe_report_payload(db, user, report), request), 200
 
     return idempotent(db, user, request, f"report.update:{report.id}", data, handler)
 
 
 def _notify_reviewers(db: DBSession, report: Report, edition: ReportEdition, author, reason_text: str = "") -> int:
     count = 0
-    for reviewer in reviewers_for_scope(db, report.scope_id, exclude_user_id=author.id):
+    candidates = reviewers_for_scope(
+        db,
+        report.scope_id,
+        exclude_user_id=author.id,
+        classification=max(
+            (report.classification, edition.audience_classification or report.classification),
+            key=lambda value: {"internal": 0, "restricted": 1}.get(value, 1),
+        ),
+        owner_id=report.owner_id,
+        object_type="report",
+        object_id=report.id,
+    )
+    for reviewer in candidates:
+        if not _can_read_edition(db, reviewer, report, edition):
+            continue
         notify_user(
             db, reviewer.id, kind="todo", title=f"待审核报告：{edition.title}"[:500],
             body=reason_text or "报告已提交审核，请检查受众可见性与引用。",
@@ -423,8 +549,18 @@ def report_action(
     edition = _get_edition_for_report(db, report, pick(data, "editionId", "edition_id"))
     if edition.id != report.current_edition_id and action != "correct":
         raise ApiError(409, "REPORT_NOT_EDITABLE", "只能对当前版本执行该操作。")
+    if not _can_read_report_scope(db, user, report) or not _can_read_edition(db, user, report, edition):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     is_author = edition.author_id == user.id or report.owner_id == user.id
-    can_review = has_review_role(db, user, report.scope_id)
+    can_review = has_review_role(
+        db,
+        user,
+        report.scope_id,
+        classification=report.classification,
+        owner_id=report.owner_id,
+        object_type="report",
+        object_id=report.id,
+    )
     reason = str(data.get("reason") or "").strip()
 
     def require_reviewer():
@@ -574,7 +710,21 @@ def report_action(
             report.cutoff = utcnow()
             report.updated_at = utcnow()
             reopened = reopen_tasks_for_refs(db, (edition.input_refs or []) + (new_edition.input_refs or []), user.id, reason or "报告更正，需复核受影响任务。")
-            for reviewer in reviewers_for_scope(db, report.scope_id, exclude_user_id=user.id):
+            candidates = reviewers_for_scope(
+                db,
+                report.scope_id,
+                exclude_user_id=user.id,
+                classification=max(
+                    (report.classification, new_edition.audience_classification or report.classification),
+                    key=lambda value: {"internal": 0, "restricted": 1}.get(value, 1),
+                ),
+                owner_id=report.owner_id,
+                object_type="report",
+                object_id=report.id,
+            )
+            for reviewer in candidates:
+                if not _can_read_edition(db, reviewer, report, new_edition):
+                    continue
                 notify_user(
                     db, reviewer.id, kind="todo", title=f"报告更正草稿待审：{new_edition.title}"[:500],
                     body="已生成保留旧版的新草稿，请重新审核后再发布。",
@@ -588,10 +738,10 @@ def report_action(
             }
             _audit_action(db, request, user, report, new_edition, action, extra)
             db.commit()
-            out = report_dict(db, report)
+            out = _safe_report_payload(db, user, report)
             out.update({"action": action, "previousEditionStatus": "superseded", "previousEditionId": old_edition_id, "newEditionId": new_edition.id, "reopenedTasks": len(reopened)})
             return wrap(out, request), 200
-        out = report_dict(db, report)
+        out = _safe_report_payload(db, user, report)
         out["action"] = action
         out.update(extra)
         return wrap(out, request), 200
@@ -644,9 +794,20 @@ def create_schedule(
     if not report_id:
         raise validation_error("reportId", "reportId 不能为空。", "required")
     report = _get_report_or_404(db, str(report_id))
-    if not (_can_edit_report(db, user, report) or has_review_role(db, user, report.scope_id)):
-        if not can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
-            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not _can_access_report_for_plan(db, user, report):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not (
+        _can_edit_report(db, user, report)
+        or has_review_role(
+            db,
+            user,
+            report.scope_id,
+            classification=report.classification,
+            owner_id=report.owner_id,
+            object_type="report",
+            object_id=report.id,
+        )
+    ):
         raise ApiError(403, "FORBIDDEN", "只有报告所有者、作者或团队负责人可以创建定时计划。")
     cadence = str(data.get("cadence") or "weekly")
     if cadence not in CADENCES:
@@ -682,9 +843,22 @@ def run_schedule(
     data = body_dict(payload)
     schedule = found_or_404(db.get(ReportSchedule, schedule_id))
     report = _get_report_or_404(db, schedule.report_id)
-    if not (_can_edit_report(db, user, report) or has_review_role(db, user, report.scope_id)):
-        if not can_read(db, user, scope_id=report.scope_id, classification=report.classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
-            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if schedule.scope_id != report.scope_id:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not _can_access_report_for_plan(db, user, report):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not (
+        _can_edit_report(db, user, report)
+        or has_review_role(
+            db,
+            user,
+            report.scope_id,
+            classification=report.classification,
+            owner_id=report.owner_id,
+            object_type="report",
+            object_id=report.id,
+        )
+    ):
         raise ApiError(403, "FORBIDDEN", "没有运行该报告计划的权限。")
     tz_name = schedule.timezone or "Asia/Shanghai"
     zone = ZoneInfo(tz_name)
@@ -703,7 +877,7 @@ def run_schedule(
         if schedule.window_key == window_key:
             return wrap({
                 "schedule": _schedule_dict(schedule), "reportId": report.id,
-                "edition": edition_dict(db, current) if current else None,
+                "edition": _safe_edition_payload(db, user, report, current) if current else None,
                 "created": False, "deduplicated": True, "windowKey": window_key, "published": False,
             }, request), 200
         now = utcnow()
@@ -716,7 +890,7 @@ def run_schedule(
             db.commit()
             return wrap({
                 "schedule": _schedule_dict(schedule), "reportId": report.id,
-                "edition": edition_dict(db, current), "created": False, "deduplicated": False,
+                "edition": _safe_edition_payload(db, user, report, current), "created": False, "deduplicated": False,
                 "existingDraft": True, "windowKey": window_key, "published": False,
                 "note": "已有未提交草稿，不再重复生成；未审批不会自动发布。",
             }, request), 200
@@ -725,6 +899,8 @@ def run_schedule(
             base = db.scalar(select(ReportEdition).where(ReportEdition.report_id == report.id).order_by(ReportEdition.rev.desc()).limit(1))
         if base is None:
             raise ApiError(409, "REPORT_EMPTY", "报告没有可用的基础版本。")
+        if not _can_read_edition(db, user, report, base):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
         max_rev = int(db.scalar(select(func.max(ReportEdition.rev)).where(ReportEdition.report_id == report.id)) or 0)
         new_edition = ReportEdition(
             report_id=report.id, rev=max_rev + 1, title=base.title,
@@ -747,8 +923,8 @@ def run_schedule(
         audit_event(db, request, user, "report.schedule.run", "report_schedule", schedule.id, scope_id=report.scope_id, diff={"windowKey": window_key, "created": True, "editionId": new_edition.id, "rev": new_edition.rev, "published": False})
         db.commit()
         return wrap({
-            "schedule": _schedule_dict(schedule), "reportId": report.id, "edition": edition_dict(db, new_edition),
-            "report": report_dict(db, report), "created": True, "deduplicated": False, "existingDraft": False,
+            "schedule": _schedule_dict(schedule), "reportId": report.id, "edition": _safe_edition_payload(db, user, report, new_edition),
+            "report": _safe_report_payload(db, user, report), "created": True, "deduplicated": False, "existingDraft": False,
             "windowKey": window_key, "published": False,
             "note": "已生成草稿，需经另一名审核人批准并发布，未审批不会自动发布。",
         }, request), 201

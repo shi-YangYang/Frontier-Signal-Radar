@@ -506,7 +506,15 @@ def create_correction(
         )
         db.add(review)
         db.flush()
-        for reviewer in reviewers_for_scope(db, event.scope_id, exclude_user_id=user.id):
+        for reviewer in reviewers_for_scope(
+            db,
+            event.scope_id,
+            exclude_user_id=user.id,
+            classification=event.classification,
+            owner_id=event.owner_id,
+            object_type="event",
+            object_id=event.id,
+        ):
             notify_user(
                 db, reviewer.id, kind="todo", title=f"待审纠错：{event.headline}"[:500],
                 body="有新的纠错提案待复核，请核对证据差异。",

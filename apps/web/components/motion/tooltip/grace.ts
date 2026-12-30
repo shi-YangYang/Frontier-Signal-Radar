@@ -1,3 +1,4 @@
+// beui.dev — MIT (github.com/starc007/ui-components)
 type Point = { x: number; y: number };
 type Box = { left: number; top: number; right: number; bottom: number };
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import timedelta
 from typing import Any, Callable, Optional
 
@@ -59,6 +60,7 @@ from .services.search import tokenize
 
 DEMO_PASSWORD = "demo1234!"
 DEMO_PASSWORD_HASH_CACHE: dict = {}
+logger = logging.getLogger("fsr.seed")
 
 
 def _password_hash(password: str) -> str:
@@ -97,6 +99,11 @@ def ensure_default_company(db: DBSession) -> Scope:
 def ensure_default_admin(db: DBSession, password: Optional[str] = None) -> Optional[User]:
     settings = get_settings()
     email = (settings.admin_email or "admin@frontier.local").strip().lower()
+    candidate = password if isinstance(password, str) and password.strip() else settings.admin_password
+    raw_password = candidate if isinstance(candidate, str) and candidate.strip() else None
+    if raw_password is None:
+        logger.warning("Skipped default admin bootstrap: explicit FSR_ADMIN_PASSWORD is required.")
+        return None
     existing = db.scalar(select(User).where(User.email == email))
     if existing is not None:
         existing_roles = list(existing.roles or [])
@@ -107,7 +114,6 @@ def ensure_default_admin(db: DBSession, password: Optional[str] = None) -> Optio
             existing.status = "active"
         return existing
     company = ensure_default_company(db)
-    raw_password = password or settings.admin_password or DEMO_PASSWORD
     user = User(
         id="usr_admin" if email == "admin@frontier.local" else new_id("usr"),
         email=email,
@@ -447,7 +453,9 @@ def seed_demo(db: DBSession) -> dict:
         ("usr_employee", "team-product", "employee", False),
         ("usr_analyst", "team-product", "analyst", False),
         ("usr_reviewer", "team-product", "reviewer", False),
+        ("usr_reviewer", "company", "reviewer", False),
         ("usr_lead", "team-product", "team_lead", True),
+        ("usr_lead", "company", "team_lead", False),
         ("usr_eng", "team-engineering", "employee", True),
         ("usr_eng", "project-eng-secret", "employee", False),
     ]
@@ -951,7 +959,9 @@ def run_seed(db: Optional[DBSession] = None) -> dict:
     try:
         company = ensure_default_company(session)
         summary: dict = {"companyId": company.id, "demoSeeded": False, "adminCreated": False}
-        if settings.demo_data:
+        from .services.runtime_policy import demo_data_enabled
+
+        if demo_data_enabled(session):
             seed_demo(session)
             summary["demoSeeded"] = True
         else:

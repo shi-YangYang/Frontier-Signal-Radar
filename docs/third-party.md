@@ -7,7 +7,7 @@
 - 官网：<https://beui.dev>
 - 上游仓库：<https://github.com/starc007/ui-components>
 - 许可：**MIT**
-- 使用方式：通过 beui 的 shadcn registry 以**源码拷贝**方式引入（registry JSON 形如 `https://beui.dev/r/<slug>.json`），组件落在 `apps/web/components/motion/`，保留每个文件顶部的来源注释（如 `// beui.dev/components/motion/card`），再由 `apps/web/components/ui/beui.ts` 统一再导出。项目只做了主题 token、路径别名与 `use client` 适配，未移除归属注释。
+- 使用方式：通过 beui 的 shadcn registry 以**源码拷贝**方式引入（registry JSON 形如 `https://beui.dev/r/<slug>.json`），组件落在 `apps/web/components/motion/`。该目录下全部 27 个源文件顶部均带有统一来源声明 `// beui.dev — MIT (github.com/starc007/ui-components)`，并保留原有的上游路径注释（如 `// beui.dev/components/motion/card`）；再由 `apps/web/components/ui/beui.ts` 统一再导出。项目只做了主题 token、路径别名与 `use client` 适配，未移除归属注释。
 - **未使用 beui Pro** 或任何付费/闭源组件；仅使用公开 MIT 组件。
 - 本仓库实际引入的 beui 组件（截至本次更新）：
 

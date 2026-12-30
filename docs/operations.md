@@ -30,18 +30,19 @@
 | --- | --- | --- |
 | 私有问答、提问与浏览/阅读记录 | **30 天**，用户可主动清除 | 仅自动清理超过 30 天的 `readings`（浏览记录）；私有问答/答案不自动删除，需产品化“清除历史”操作或经审批的数据治理脚本 |
 | 运行日志（容器/任务日志） | **30 天** | 由部署方日志系统轮转（Compose 默认 10MB×3，不含长期归档） |
-| 审计日志 | **180 天**（或按组织合规要求更长） | **不自动删除** |
-| 原文/证据快照 | **90 天**（或按来源许可/合同要求） | **不自动删除**（涉及证据链与报告引用，需治理审批后处理） |
+| 审计日志 | **180 天**（或按组织合规要求更长） | 按管理员 `retention.auditDays` 清理（默认 730 天；运行中心策略优先于环境变量） |
+| 原文/证据快照 | **90 天**（或按来源许可/合同要求） | 按 `retention.postDays` 清理**无依赖**的过期原文/证据；仍被事件证据链、报告、任务/影响、答案引文或监控观察引用的自动保留 |
 | 事件元数据 | **24 个月** | **不自动删除** |
 | 过期会话 | 宽限 7 天后清理 | 自动 |
 | 过期幂等键 | 宽限 1 天后清理 | 自动 |
 | 已读站内通知 | 90 天后清理 | 自动 |
 | 已完成 OutboxEvent | 30 天后清理 | 自动 |
+| 报告导出记录 | **30 天**（或按组织合规要求） | 按管理员 `retention.exportDays` 清理（默认 30 天） |
 | 备份/演练记录 | 按备份策略（至少保留最近 7 份日备 + 4 份周备） | 不自动删除 |
 
-- 自动清理定义：`FSR_RETENTION_READINGS_DAYS`、`FSR_RETENTION_INBOX_DAYS`、`FSR_RETENTION_SESSION_DAYS`、`FSR_RETENTION_IDEMPOTENCY_DAYS`、`FSR_RETENTION_OUTBOX_DAYS`（见 `infra/.env.example`）；每日 03:30 由 beat 调度，写 `maintenance.retention` 审计（仅计数）。
+- 自动清理定义：管理员策略 `retention.postDays` / `retention.auditDays` / `retention.exportDays`（运行中心 `/admin/policies` 保存后由 worker 运行时读取，优先于环境变量 `FSR_RETENTION_POST_DAYS` / `FSR_RETENTION_AUDIT_DAYS` / `FSR_RETENTION_EXPORT_DAYS`）；另有 `FSR_RETENTION_READINGS_DAYS`、`FSR_RETENTION_INBOX_DAYS`、`FSR_RETENTION_SESSION_DAYS`、`FSR_RETENTION_IDEMPOTENCY_DAYS`、`FSR_RETENTION_OUTBOX_DAYS`（见 `infra/.env.example`）；每日 03:30 由 beat 调度，写 `maintenance.retention` 审计（仅计数）。
 - **监管/法务保留**：设置 `AppSetting`（key=`retention.hold`，value=`{"enabled": true}`）可整体暂停自动清理；解除后恢复。对审计、原文、报告、答案等法定保留数据，不因保留期到期自动删除；删除需经数据治理审批并留痕。
-- 历史清理若在 `audit_logs`/`posts` 上执行，必须另行实现审批、依赖检查（报告引用、证据链、任务结论）与审计后再上线，当前 `maintenance` 明确不触碰这些表。
+- 事件、报告版本、答案、分析运行与备份不自动删除；原文清理带依赖检查，存在证据链/报告/任务/影响/答案引文/监控引用时保留。清理动作均先检查 `retention.hold` 并写审计。
 
 ## 4. 备份、恢复与月度演练
 
@@ -55,6 +56,10 @@
 - 恢复后必须：撤销旧会话、按当前成员重算权限、确认已删除/撤权内容不复活；不要直接覆盖生产做“演练”。
 
 ## 5. 模型预算与降级流程
+
+- 会话与令牌：会话令牌在数据库只存 `HMAC-SHA256(FSR_SECRET_KEY, token)`；轮换 `FSR_SECRET_KEY` 立即使现有会话失效，需同步更新部署环境中的密钥。
+- 登录 Cookie：`security.sessionCookieSecureInProduction`（运行中心可配置）与 `FSR_ENV=production` 同时为真时，会话与 CSRF Cookie 带 `Secure`；本地 HTTP 开发环境不强制。
+- 外部投递：`FSR_EXTERNAL_DELIVERY_ENABLED=true` 与运行中心 `outbound.externalDeliveryEnabled=true` 为 AND 关系；任一关闭时外部渠道不外发。演示数据开关在运行中心保存后，于下一次启动/执行种子时生效（不会即时创建或删除数据）。
 
 | 预算/状态 | 行为 | 值班动作 |
 | --- | --- | --- |

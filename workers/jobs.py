@@ -29,8 +29,10 @@ from app.config import get_settings
 from app.models import (
     AnalysisRun,
     AppSetting,
+    AuditLog,
     Backup,
     Channel,
+    Citation,
     Claim,
     Delivery,
     DeliveryReceipt,
@@ -41,23 +43,29 @@ from app.models import (
     IdempotencyKey,
     Impact,
     InboxItem,
+    MonitorDiff,
     OutboxEvent,
     PollRun,
+    Post,
+    PostRevision,
     Profile,
     ProfileRevision,
     Reading,
     Report,
     ReportEdition,
+    ReportExport,
     ReportSchedule,
     RestoreDrill,
     Rule,
     Scope,
+    SearchChunk,
     Session as SessionModel,
     Source,
+    Task,
     User,
 )
 from app.policy import can_read, readable_condition
-from app.services import ai, collect, delivery as delivery_service, rules_engine
+from app.services import ai, collect, delivery as delivery_service, rules_engine, runtime_policy
 
 logger = logging.getLogger("fsr.workers")
 
@@ -915,14 +923,13 @@ def _deliver_one(db: DBSession, delivery: Delivery, moment: datetime) -> str:
     if delivery.state not in ("pending", "retry_wait", "scheduled"):
         return "skipped_state"
 
-    settings = get_settings()
     channel: Optional[Channel] = db.get(Channel, delivery.channel_id) if delivery.channel_id else None
     if delivery.channel_id and channel is None:
         return _finish_blocked(db, delivery, moment, "failed", "channel_not_found", count_attempt=False)
     is_in_app = channel is None or channel.kind == "in_app"
     if not is_in_app:
         # 外部渠道：默认不发送，也尚未接入真实发送适配器；绝不伪造成功。
-        if not settings.external_delivery_enabled:
+        if not runtime_policy.external_delivery_status(db)["enabled"]:
             code = "external_delivery_not_enabled"
         elif not channel.enabled:
             code = "channel_disabled"
@@ -1270,11 +1277,13 @@ def generate_reports(*, now: Any = None) -> Dict[str, Any]:
 def maintenance(*, now: Any = None) -> Dict[str, Any]:
     """按保留期清理运行性数据并写审计。
 
-    只清理：过期会话、过期幂等键、到期浏览记录、已读且到期的站内通知、已完成 outbox。
-    不自动删除审计日志、原文/证据、事件、报告、答案、分析运行与备份；监管保留由
+    清理：过期会话、过期幂等键、到期浏览记录、已读且到期的站内通知、已完成 outbox，
+    以及管理员 retention 策略约束下的过期审计日志、导出记录和**无证据链/报告/任务/
+    引用依赖**的过期原文。事件、报告、答案、分析运行与备份仍不自动删除；监管保留由
     AppSetting ``retention.hold``（{"enabled": true}）整体暂停。
     """
     moment = _parse_now(now)
+    db = app_db.SessionLocal()
     policies = {
         "sessionGraceDays": _env_int("FSR_RETENTION_SESSION_DAYS", 7),
         "idempotencyGraceDays": _env_int("FSR_RETENTION_IDEMPOTENCY_DAYS", 1),
@@ -1282,13 +1291,22 @@ def maintenance(*, now: Any = None) -> Dict[str, Any]:
         "inboxReadDays": _env_int("FSR_RETENTION_INBOX_DAYS", 90),
         "outboxDays": _env_int("FSR_RETENTION_OUTBOX_DAYS", 30),
     }
+    try:
+        policies.update(runtime_policy.retention_days(db))
+    except Exception:
+        logger.exception("Failed to read runtime retention policy; falling back to environment defaults")
+        generic = _env_int("FSR_RETENTION_DAYS", 0)
+        policies.update(
+            {
+                "postDays": _env_int("FSR_RETENTION_POST_DAYS", generic or 365),
+                "auditDays": _env_int("FSR_RETENTION_AUDIT_DAYS", generic or 730),
+                "exportDays": _env_int("FSR_RETENTION_EXPORT_DAYS", generic or 30),
+            }
+        )
     never_delete = [
-        "audit_logs",
-        "posts",
-        "post_revisions",
-        "evidence",
         "events",
         "event_revisions",
+        "referenced_posts_and_evidence",
         "reports",
         "report_editions",
         "answers",
@@ -1296,7 +1314,6 @@ def maintenance(*, now: Any = None) -> Dict[str, Any]:
         "backups",
         "restore_drills",
     ]
-    db = app_db.SessionLocal()
     try:
         hold = db.scalar(select(AppSetting).where(AppSetting.key == HELD_RETENTION_KEY))
         if hold is not None and bool((hold.value or {}).get("enabled")):
@@ -1350,6 +1367,55 @@ def maintenance(*, now: Any = None) -> Dict[str, Any]:
             )
         )
         deleted["outboxEvents"] = max(0, result.rowcount or 0)
+        result = db.execute(
+            delete(AuditLog).where(
+                AuditLog.created_at < moment - timedelta(days=policies["auditDays"])
+            )
+        )
+        deleted["auditLogs"] = max(0, result.rowcount or 0)
+        result = db.execute(
+            delete(ReportExport).where(
+                ReportExport.created_at < moment - timedelta(days=policies["exportDays"])
+            )
+        )
+        deleted["reportExports"] = max(0, result.rowcount or 0)
+
+        # Original posts are only removed when no evidence chain, report input, task/impact
+        # conclusion, answer citation, event link, or monitor observation still depends on them.
+        post_cutoff = moment - timedelta(days=policies["postDays"])
+        event_evidence_ids = set(db.scalars(select(EventEvidence.evidence_id)).all())
+        cited_evidence_ids = set(db.scalars(select(Citation.evidence_id)).all())
+        monitor_evidence_ids = set(db.scalars(select(MonitorDiff.evidence_id).where(MonitorDiff.evidence_id.is_not(None))).all())
+        report_ref_ids = set()
+        for edition in db.scalars(select(ReportEdition)).all():
+            for ref in edition.input_refs or []:
+                if isinstance(ref, dict) and ref.get("id"):
+                    report_ref_ids.add(str(ref["id"]))
+                elif isinstance(ref, str):
+                    report_ref_ids.add(ref)
+        task_ref_ids = set()
+        for task in db.scalars(select(Task)).all():
+            task_ref_ids.update(str(item) for item in (task.evidence_ids or []))
+        impact_ref_ids = set()
+        for impact in db.scalars(select(Impact)).all():
+            impact_ref_ids.update(str(item) for item in (impact.evidence_ids or []))
+        protected_ids = event_evidence_ids | cited_evidence_ids | monitor_evidence_ids | report_ref_ids | task_ref_ids | impact_ref_ids
+        deleted_posts = 0
+        deleted_post_evidence = 0
+        candidates = db.scalars(select(Post).where(Post.created_at < post_cutoff)).all()
+        for post in candidates:
+            evidence_ids = set(db.scalars(select(Evidence.id).where(Evidence.post_id == post.id)).all())
+            if post.id in protected_ids or (evidence_ids & protected_ids):
+                continue
+            if evidence_ids:
+                db.execute(delete(Evidence).where(Evidence.id.in_(evidence_ids)))
+                deleted_post_evidence += len(evidence_ids)
+            db.execute(delete(SearchChunk).where(SearchChunk.object_type == "post", SearchChunk.object_id == post.id))
+            db.execute(delete(PostRevision).where(PostRevision.post_id == post.id))
+            db.execute(delete(Post).where(Post.id == post.id))
+            deleted_posts += 1
+        deleted["posts"] = deleted_posts
+        deleted["postEvidence"] = deleted_post_evidence
 
         audit(
             db,

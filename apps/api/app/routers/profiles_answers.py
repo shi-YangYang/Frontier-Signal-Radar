@@ -223,7 +223,15 @@ def review_profile_revision(
     reason = (data.get("reason") or "").strip()
     if normalized == "rejected" and not reason:
         raise validation_error("reason", "拒绝画像时必须填写理由。", "required")
-    if not has_review_role(db, user, profile.scope_id):
+    if not has_review_role(
+        db,
+        user,
+        profile.scope_id,
+        classification=profile.classification,
+        owner_id=profile.owner_id,
+        object_type="profile",
+        object_id=profile.id,
+    ):
         raise ApiError(403, "FORBIDDEN", "需要该范围的审核人或团队负责人权限。")
     if rev.created_by == user.id:
         raise ApiError(403, "SELF_REVIEW", "不能复核自己创建的画像修订。")
@@ -327,6 +335,15 @@ def _answer_payload(db: DBSession, answer: Answer, user) -> dict:
     }
 
 
+def _readable_answer_payload(db: DBSession, user, answer: Answer) -> Optional[dict]:
+    if not _safe_scope_read(db, user, answer):
+        return None
+    try:
+        return _answer_payload(db, answer, user)
+    except ApiError:
+        return None
+
+
 @router.post("/answers")
 def ask_answer(
     request: Request,
@@ -404,14 +421,22 @@ def list_threads(request: Request, user=Depends(get_current_user), db: DBSession
     items = []
     for thread in rows:
         answers = db.scalars(select(Answer).where(Answer.thread_id == thread.id).order_by(Answer.created_at.asc())).all()
+        readable = []
+        for answer in answers:
+            payload = _readable_answer_payload(db, user, answer)
+            if payload is not None:
+                readable.append(payload)
+        if not readable:
+            continue
+        title = (readable[0].get("question") or "研究会话")[:80]
         items.append({
             "id": thread.id,
-            "title": thread.title,
+            "title": title,
             "scopeFilter": thread.scope_filter or {},
-            "answerCount": len(answers),
+            "answerCount": len(readable),
             "answers": [
-                {"id": a.id, "question": a.question, "shortAnswer": a.short_answer, "status": a.status, "model": a.model, "createdAt": iso(a.created_at)}
-                for a in answers
+                {"id": a["id"], "question": a["question"], "shortAnswer": a["shortAnswer"], "status": a["status"], "model": a["model"], "createdAt": a["createdAt"]}
+                for a in readable
             ],
             "createdAt": iso(thread.created_at),
             "updatedAt": iso(thread.updated_at),
@@ -427,12 +452,13 @@ def get_thread(thread_id: str, request: Request, user=Depends(get_current_user),
     answers = db.scalars(select(Answer).where(Answer.thread_id == thread.id).order_by(Answer.created_at.asc())).all()
     items = []
     for answer in answers:
-        if _safe_scope_read(db, user, answer):
-            try:
-                items.append(_answer_payload(db, answer, user))
-            except ApiError:
-                continue
-    return wrap({"id": thread.id, "title": thread.title, "scopeFilter": thread.scope_filter or {}, "answers": items, "total": len(items), "createdAt": iso(thread.created_at), "updatedAt": iso(thread.updated_at)}, request)
+        payload = _readable_answer_payload(db, user, answer)
+        if payload is not None:
+            items.append(payload)
+    if not items:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    title = (items[0].get("question") or "研究会话")[:80]
+    return wrap({"id": thread.id, "title": title, "scopeFilter": thread.scope_filter or {}, "answers": items, "total": len(items), "createdAt": iso(thread.created_at), "updatedAt": iso(thread.updated_at)}, request)
 
 
 @router.delete("/threads/{thread_id}")

@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AnimatedToast } from "./types";

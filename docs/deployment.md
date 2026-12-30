@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（46 项）、前端 typecheck/build、空 SQLite 库 Alembic 升级与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（66 项）、前端 typecheck/build、空 SQLite 库 Alembic 升级与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
 
 ## 1. 前置条件
 
@@ -38,20 +38,20 @@ docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（�
 | 变量 | 生产要求 |
 | --- | --- |
 | `FSR_ENV` | `production` |
-| `FSR_SECRET_KEY` | 随机高熵值（如 `openssl rand -hex 32`），不得沿用模板值 |
+| `FSR_SECRET_KEY` | 随机高熵值（如 `openssl rand -hex 32`），不得沿用模板值；用于 HMAC-SHA256 会话令牌哈希，轮换后现有会话全部失效 |
 | `POSTGRES_PASSWORD` | 强口令；同时被 Compose 拼入 `FSR_DATABASE_URL` |
 | `FSR_DEMO_DATA` | `0`（演示数据会写入虚构新闻与公开演示口令） |
-| `FSR_ALLOW_DEFAULT_ADMIN` | `0`；用 `scripts/create_admin.py` 创建首个管理员 |
-| `FSR_ADMIN_EMAIL` / `FSR_ADMIN_PASSWORD` | 仅初始化使用；口令不要写入仓库；也可留空走交互输入 |
+| `FSR_ALLOW_DEFAULT_ADMIN` | `0`；用 `scripts/create_admin.py` 创建首个管理员。即使为 `1`，缺少显式 `FSR_ADMIN_PASSWORD` 时也不会创建或提升默认管理员 |
+| `FSR_ADMIN_EMAIL` / `FSR_ADMIN_PASSWORD` | 仅初始化使用；默认管理员必须显式提供非空 `FSR_ADMIN_PASSWORD`（不会回退演示口令）；口令不要写入仓库；也可留空走 `create_admin.py` 交互输入 |
 | `FSR_CORS_ORIGINS` | 实际对外来源（如 `https://radar.example.com`）；同源 Nginx 部署下影响较小 |
 | `FSR_ALLOWED_OUTBOUND_HOSTS` | 仅列入获批抓取的域名，逗号分隔；为空=禁止所有外网采集 |
 | `FSR_HTTP_PORT` / `FSR_HTTPS_PORT` | 按网关与防火墙调整；不要将 8000/3000/5432/6379 暴露公网 |
-| `FSR_AUTH_LOCAL_ENABLED` | 至少保留一种可用登录方式；关闭本地登录前必须确认 OIDC 已可用 |
+| `FSR_AUTH_LOCAL_ENABLED` | 至少保留一种可用登录方式；关闭后 `/api/v1/auth/providers` 返回 `local=false`，`/api/v1/auth/login` 返回 403 `LOCAL_LOGIN_DISABLED`；关闭前必须确认 OIDC 已可用 |
 | `FSR_OIDC_*` | 仅在真实 IdP 联调通过后启用；当前基线未包含完整 OIDC 回调验证 |
 | `FSR_MODEL_*` | 未配置真实网关适配器前保持 `FSR_MODEL_ENABLED=false`（离线规则抽取） |
-| `FSR_EXTERNAL_DELIVERY_ENABLED` | 保持 `false`；仓库不含真实外部渠道发送适配器 |
+| `FSR_EXTERNAL_DELIVERY_ENABLED` | 保持 `false`；与运行时策略 `outbound.externalDeliveryEnabled` 为 AND 关系，任一项为 false 均不外部发送/测试；仓库不含真实外部渠道发送适配器 |
 
-同时建议：宿主机防火墙仅开放网关端口；`infra/.env` 不进入版本控制（已在 `.gitignore`）；定期轮换数据库口令与会话密钥（轮换会话密钥会使现有会话失效）。
+同时建议：宿主机防火墙仅开放网关端口；`infra/.env` 不进入版本控制（已在 `.gitignore`）；定期轮换数据库口令与 `FSR_SECRET_KEY`（会话令牌按当前密钥做 HMAC-SHA256 校验，轮换会使现有会话失效，需用户重新登录）。
 
 ## 4. Nginx 路由与 HTTPS
 
@@ -61,7 +61,7 @@ docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（�
   - 其余 `/` → `web:3000`（支持 WebSocket 升级头）。
   - 已配置 `client_max_body_size 10m`、gzip、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy` 与 `server_tokens off`。
 - **HTTPS**：推荐在外部网关/云 LB 终结 TLS 并转发到 Nginx 的 `FSR_HTTP_PORT`；或参考 `infra/nginx-tls.conf.example`，将证书挂载到 `/etc/nginx/certs/{fullchain,privkey}.pem` 并以它替换 `nginx.conf` 的挂载，同时映射 443。示例包含 80→443 跳转、TLS 1.2/1.3、HSTS。
-- 开启 HTTPS 后，确保反向代理传入 `X-Forwarded-Proto: https`；API 在 `FSR_ENV=production` 时会为会话 Cookie 设置 `Secure`（本地/测试环境为 false 以便 HTTP 调试）。
+- 开启 HTTPS 后，确保反向代理传入 `X-Forwarded-Proto: https`；API 仅在 `FSR_ENV=production` 且运行时策略 `security.sessionCookieSecureInProduction=true` 时为会话 Cookie/CSRF Cookie 设置 `Secure`（清除 Cookie 使用同一判定；本地/测试环境或关闭该策略时不强制）。
 - 启用 Nginx 访问日志时，注意查询串可能含搜索词；建议日志保留期与访问控制遵循组织策略（默认 Compose 日志 `json-file` 10MB × 3 轮转）。
 
 ## 5. 数据库迁移
@@ -90,9 +90,21 @@ docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
   python scripts/seed_demo.py
 ```
 
-`scripts/seed_demo.py` 在 `FSR_DEMO_DATA` 不为真时拒绝执行；演示口令与账号清单见 [`docs/demo.md`](demo.md)。生产环境保持 `FSR_DEMO_DATA=0`，且不要执行上述命令。
+`run_seed()` 在 `FSR_DEMO_DATA` 为真或数据库策略 `features.demoData=true` 时创建演示数据；否则 `scripts/seed_demo.py` 不写演示数据，打印 `demoSeeded: False` 的安全摘要并以 0 退出。演示口令与账号清单见 [`docs/demo.md`](demo.md)。生产环境保持 `FSR_DEMO_DATA=0` 且关闭该策略，不要执行上述命令。
 
-**默认管理员开关**：`FSR_ALLOW_DEFAULT_ADMIN=1` 且设置 `FSR_ADMIN_PASSWORD` 时，`python -m app.seed` 也会创建/提升默认管理员；生产建议保持关闭并使用上面的显式脚本。
+**默认管理员开关**：仅当显式设置非空 `FSR_ADMIN_PASSWORD` 时，`python -m app.seed` 才会创建/提升默认管理员；`FSR_ALLOW_DEFAULT_ADMIN=1` 但未提供密码时会跳过并记录非敏感警告（不会使用 `demo1234!` 等公开演示口令）。生产建议保持关闭并使用上面的显式脚本。
+
+**运行时策略（管理后台「系统设置」）**：数据库 `app_settings` 中的策略由 API、worker 与登录流程统一读取，页面显示每项策略的当前有效状态：
+
+| 策略 | 有效值规则与生效时机 |
+| --- | --- |
+| `retention.postDays/auditDays/exportDays` | 数据库策略优先；未配置字段回退 `FSR_RETENTION_POST_DAYS`/`FSR_RETENTION_AUDIT_DAYS`/`FSR_RETENTION_EXPORT_DAYS`，再回退 `FSR_RETENTION_DAYS` 与默认值。下一次 `maintenance` 生效；仅清理未被证据链、报告引用、任务/影响结论、答案引文或监控观测引用的过期原文，以及过期审计与导出记录；`retention.hold` 仍可整体暂停。 |
+| `model_budget.dailyBudgetUsd` | 数据库策略优先；未配置时回退 `FSR_MODEL_DAILY_BUDGET_USD`。下一次预算检查生效，80% 警告/100% 暂停非必要分析行为不变。 |
+| `outbound.externalDeliveryEnabled` | 与 `FSR_EXTERNAL_DELIVERY_ENABLED` 为 AND 门；仅当两者均开启且渠道已启用、已审批、有读权时才允许外部测试/投递。无真实适配器时返回/记录未配置失败，不伪造成功；渠道测试与 worker 下一次执行生效。 |
+| `security.sessionCookieSecureInProduction` | 仅当 `FSR_ENV=production` 且策略为 true 时生效；下一次登录及清除 Cookie 时使用。 |
+| `features.demoData` | 与 `FSR_DEMO_DATA` 为 OR 关系；下一次执行种子或 API 启动时生效，不会在保存策略时立即创建或删除演示数据。 |
+
+本产品不提供公开注册；管理端/API 已移除 `features.allowPublicRegistration`，提交该字段会返回 422。
 
 ## 7. 企业集成接入边界（未配置时明确不可用）
 
@@ -174,6 +186,6 @@ npm --prefix apps/web run dev                                    # http://127.0.
 - 实际 `docker compose build` / 整套 `up`、PostgreSQL 迁移与 pgvector 镜像拉取、Redis/Celery worker/beat 真实链路。
 - Nginx 容器内配置加载与 TLS（`infra/nginx-tls.conf.example` 未实际加载测试）。
 - OIDC/LDAP、真实模型网关与预算计费、外部通知渠道、真实公网来源采集（受白名单与授权约束）。
-- 代理头信任范围：当前 `uvicorn --proxy-headers` 信任所有来源（仅因 API 端口不对外暴露）；若改变网络拓扑需通过 `FSR_FORWARDED_ALLOW_IPS` 限制为实际反向代理地址。生产 HTTPS 下 Cookie 已带 `Secure`，仍须确认网关传递 `X-Forwarded-Proto`。
+- 代理头信任范围：当前 `uvicorn --proxy-headers` 信任所有来源（仅因 API 端口不对外暴露）；若改变网络拓扑需通过 `FSR_FORWARDED_ALLOW_IPS` 限制为实际反向代理地址。生产 HTTPS 下会话 Cookie 按策略带 `Secure`，仍须确认网关传递 `X-Forwarded-Proto`。
 - 容量指标（50 并发、50 万资讯）、备份自动化与实测 RPO/RTO、故障演练（AC-54～57）。
 - 详见 [`docs/acceptance-status.md`](acceptance-status.md)。

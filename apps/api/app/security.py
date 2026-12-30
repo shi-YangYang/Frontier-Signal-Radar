@@ -104,7 +104,8 @@ def verify_password(password: str, stored: Optional[str]) -> bool:
 
 
 def token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+    settings = get_settings()
+    return hmac.new(settings.secret_key.encode("utf-8"), token.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def create_session(db: DBSession, user: User) -> Tuple[SessionModel, str]:
@@ -125,17 +126,29 @@ def create_session(db: DBSession, user: User) -> Tuple[SessionModel, str]:
     return row, raw_token
 
 
-def revoke_sessions(db: DBSession, user_id: str, except_id: Optional[str] = None) -> None:
+def revoke_sessions(
+    db: DBSession,
+    user_id: str,
+    except_id: Optional[str] = None,
+    *,
+    commit: bool = False,
+) -> int:
     rows = db.scalars(select(SessionModel).where(SessionModel.user_id == user_id)).all()
     now = utcnow()
+    revoked = 0
     for row in rows:
         if row.revoked_at is None and (except_id is None or row.id != except_id):
             row.revoked_at = now
-    db.commit()
+            revoked += 1
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    return revoked
 
 
-def revoke_all_sessions(db: DBSession, user_id: str) -> None:
-    revoke_sessions(db, user_id)
+def revoke_all_sessions(db: DBSession, user_id: str, *, commit: bool = False) -> int:
+    return revoke_sessions(db, user_id, commit=commit)
 
 
 def lookup_session(db: DBSession, raw_token: Optional[str]) -> Optional[Tuple[SessionModel, User]]:
@@ -207,14 +220,39 @@ def clear_login_rate(key: str) -> None:
     _login_attempts.pop(key, None)
 
 
-def set_session_cookies(response, token: str, csrf: str, max_age: int) -> None:
-    secure = get_settings().env == "production"
+def set_session_cookies(
+    response,
+    token: str,
+    csrf: str,
+    max_age: int,
+    *,
+    db: Optional[DBSession] = None,
+    secure: Optional[bool] = None,
+) -> None:
+    if secure is None:
+        if db is not None:
+            from .services.runtime_policy import session_cookie_secure
+
+            secure = session_cookie_secure(db)
+        else:
+            secure = get_settings().env == "production"
     response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax", secure=secure, max_age=max_age, path="/")
     response.set_cookie(CSRF_COOKIE, csrf, httponly=False, samesite="lax", secure=secure, max_age=max_age, path="/")
 
 
-def clear_session_cookies(response) -> None:
-    secure = get_settings().env == "production"
+def clear_session_cookies(
+    response,
+    *,
+    db: Optional[DBSession] = None,
+    secure: Optional[bool] = None,
+) -> None:
+    if secure is None:
+        if db is not None:
+            from .services.runtime_policy import session_cookie_secure
+
+            secure = session_cookie_secure(db)
+        else:
+            secure = get_settings().env == "production"
     response.delete_cookie(SESSION_COOKIE, path="/", secure=secure)
     response.delete_cookie(CSRF_COOKIE, path="/", secure=secure)
 

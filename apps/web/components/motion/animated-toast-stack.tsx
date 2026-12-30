@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 // beui.dev/components/motion/animated-toast-stack
 
 import { AnimatePresence, motion, type PanInfo, useReducedMotion } from "motion/react";

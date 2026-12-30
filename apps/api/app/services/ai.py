@@ -321,22 +321,16 @@ def answer_question(
 
 
 def budget_status(db: DBSession) -> dict:
-    settings = get_settings()
     from sqlalchemy import func
-    from ..models import AppSetting
     from ..db import utcnow
+    from . import runtime_policy
 
     now = utcnow()
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     total = db.scalar(
         select(func.coalesce(func.sum(AnalysisRun.cost_usd), 0.0)).where(AnalysisRun.created_at >= day_start)
     ) or 0.0
-    limit = float(settings.model_daily_budget_usd)
-    setting = db.scalar(select(AppSetting).where(AppSetting.key == "model_budget"))
-    if setting is not None and isinstance(setting.value, dict):
-        override = setting.value.get("dailyBudgetUsd")
-        if isinstance(override, (int, float)) and override > 0:
-            limit = float(override)
+    limit = runtime_policy.model_daily_budget(db)
     ratio = (float(total) / limit) if limit > 0 else 1.0
     return {
         "usedUsd": round(float(total), 4),

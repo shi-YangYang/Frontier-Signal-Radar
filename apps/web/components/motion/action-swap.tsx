@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 
 import { AnimatePresence, type HTMLMotionProps, motion, useReducedMotion, type Variants } from "motion/react";
 import type { ReactNode } from "react";

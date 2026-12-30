@@ -20,14 +20,21 @@ const POLICY_LABELS: Record<string, string> = {
   model_budget: "模型每日预算（USD）",
   outbound: "允许向已审批外部渠道发送",
   security: "生产环境会话 Cookie 强制 Secure",
-  features: "演示数据与公开注册开关",
+  features: "允许写入演示数据",
 };
 const POLICY_IMPACT: Record<string, string> = {
-  retention: "影响后续清理任务保留的数据范围；不会立即删除现有内容。",
+  retention: "下次维护任务按数据库策略执行；仅清理满足依赖保护条件的过期数据，不会立即删除。",
   model_budget: "达到 80% 发出告警，达到 100% 暂停非必要智能分析；关键词检索与人工报告继续可用。",
-  outbound: "仅在渠道已启用、已审批且持有读权时才允许外发；不会自动开启任何渠道。",
-  security: "影响部署环境登录 Cookie 的安全属性；变更前请确认 HTTPS 配置。",
-  features: "仅修改功能开关；不会自动创建演示数据或开放匿名访问。",
+  outbound: "需同时开启部署配置与运行时策略；仅在渠道已启用、已审批且持有读权时生效，不会自动开启渠道。",
+  security: "仅在 FSR_ENV=production 且本策略开启时生效，下次登录及清除 Cookie 时使用。",
+  features: "保存后不会立即创建或删除数据；下次执行种子或启动时按有效值决定是否写入虚构演示数据。",
+};
+const POLICY_KEY_BY_DIFF: Record<string, string> = {
+  retention: "retention",
+  budget: "model_budget",
+  externalDelivery: "outbound",
+  cookieSecure: "security",
+  demoData: "features",
 };
 
 function policyValue(settings: AnyRecord, key: string): AnyRecord {
@@ -42,6 +49,15 @@ export default function AdminSettingsPage() {
   const channels = useMemo(() => listOf(channelsQuery.data), [channelsQuery.data]);
   const modelsData = useMemo(() => toRecord(modelsQuery.data), [modelsQuery.data]);
   const models = useMemo(() => listOf(modelsData.models), [modelsData]);
+  const effective = useMemo(() => toRecord(toRecord(policiesQuery.data).effective), [policiesQuery.data]);
+  const outboundEffective = Boolean(toRecord(effective.outbound).enabled);
+  const outboundEnvEnabled = Boolean(toRecord(effective.outbound).envEnabled);
+  const outboundPolicyEnabled = Boolean(toRecord(effective.outbound).policyEnabled);
+  const cookieEffective = Boolean(toRecord(effective.security).enabled);
+  const cookieProduction = Boolean(toRecord(effective.security).production);
+  const demoEffective = Boolean(toRecord(effective.features).demoData);
+  const effectiveRetention = toRecord(effective.retention);
+  const effectiveBudget = toRecord(effective.model_budget).dailyBudgetUsd;
 
   const [postDays, setPostDays] = useState("365");
   const [auditDays, setAuditDays] = useState("730");
@@ -50,7 +66,6 @@ export default function AdminSettingsPage() {
   const [externalDelivery, setExternalDelivery] = useState(false);
   const [cookieSecure, setCookieSecure] = useState(true);
   const [demoData, setDemoData] = useState(false);
-  const [publicRegistration, setPublicRegistration] = useState(false);
   const [baseline, setBaseline] = useState<string>("");
   const [policyBusy, setPolicyBusy] = useState(false);
   const [policyError, setPolicyError] = useState<ApiError | null>(null);
@@ -90,13 +105,12 @@ export default function AdminSettingsPage() {
     setExternalDelivery(Boolean(outbound.externalDeliveryEnabled ?? outbound.external_delivery_enabled ?? outbound.value));
     setCookieSecure(Boolean(security.sessionCookieSecureInProduction ?? security.session_cookie_secure_in_production ?? security.value ?? true));
     setDemoData(Boolean(features.demoData ?? features.demo_data ?? false));
-    setPublicRegistration(Boolean(features.allowPublicRegistration ?? features.allow_public_registration ?? features.value ?? false));
-    setBaseline(JSON.stringify({ retention: { postDays: toText(retention.postDays ?? retention.post_days, "365"), auditDays: toText(retention.auditDays ?? retention.audit_days, "730"), exportDays: toText(retention.exportDays ?? retention.export_days, "30") }, budget: toText(budget.dailyBudgetUsd ?? budget.daily_budget_usd ?? budget.value, "20"), externalDelivery: Boolean(outbound.externalDeliveryEnabled ?? outbound.external_delivery_enabled ?? outbound.value), cookieSecure: Boolean(security.sessionCookieSecureInProduction ?? security.session_cookie_secure_in_production ?? security.value ?? true), demoData: Boolean(features.demoData ?? features.demo_data ?? false), publicRegistration: Boolean(features.allowPublicRegistration ?? features.allow_public_registration ?? features.value ?? false) }));
+    setBaseline(JSON.stringify({ retention: { postDays: toText(retention.postDays ?? retention.post_days, "365"), auditDays: toText(retention.auditDays ?? retention.audit_days, "730"), exportDays: toText(retention.exportDays ?? retention.export_days, "30") }, budget: toText(budget.dailyBudgetUsd ?? budget.daily_budget_usd ?? budget.value, "20"), externalDelivery: Boolean(outbound.externalDeliveryEnabled ?? outbound.external_delivery_enabled ?? outbound.value), cookieSecure: Boolean(security.sessionCookieSecureInProduction ?? security.session_cookie_secure_in_production ?? security.value ?? true), demoData: Boolean(features.demoData ?? features.demo_data ?? false) }));
   }, [policiesQuery.data]);
 
   const currentSnapshot = useMemo(
-    () => JSON.stringify({ retention: { postDays, auditDays, exportDays }, budget: dailyBudget, externalDelivery, cookieSecure, demoData, publicRegistration }),
-    [auditDays, cookieSecure, dailyBudget, demoData, exportDays, externalDelivery, postDays, publicRegistration],
+    () => JSON.stringify({ retention: { postDays, auditDays, exportDays }, budget: dailyBudget, externalDelivery, cookieSecure, demoData }),
+    [auditDays, cookieSecure, dailyBudget, demoData, exportDays, externalDelivery, postDays],
   );
   const dirty = Boolean(baseline) && baseline !== currentSnapshot;
 
@@ -104,10 +118,10 @@ export default function AdminSettingsPage() {
     if (!baseline) return [] as { key: string; label: string; before: string; after: string }[];
     try {
       const before = JSON.parse(baseline) as Record<string, unknown>;
-      const after = { retention: { postDays, auditDays, exportDays }, budget: dailyBudget, externalDelivery, cookieSecure, demoData, publicRegistration };
+      const after = { retention: { postDays, auditDays, exportDays }, budget: dailyBudget, externalDelivery, cookieSecure, demoData };
       const out: { key: string; label: string; before: string; after: string }[] = [];
       const show = (value: unknown) => isRecord(value) ? Object.values(value).join(" / ") : typeof value === "boolean" ? (value ? "开启" : "关闭") : String(value);
-      for (const key of ["retention", "budget", "externalDelivery", "cookieSecure", "demoData", "publicRegistration"]) {
+      for (const key of ["retention", "budget", "externalDelivery", "cookieSecure", "demoData"]) {
         if (JSON.stringify(before[key]) !== JSON.stringify(after[key as keyof typeof after])) {
           const label = key === "retention" ? POLICY_LABELS.retention : key === "budget" ? POLICY_LABELS.model_budget : key === "externalDelivery" ? POLICY_LABELS.outbound : key === "cookieSecure" ? POLICY_LABELS.security : POLICY_LABELS.features;
           out.push({ key, label, before: show(before[key]), after: show(after[key as keyof typeof after]) });
@@ -115,7 +129,7 @@ export default function AdminSettingsPage() {
       }
       return out;
     } catch { return []; }
-  }, [baseline, postDays, auditDays, exportDays, dailyBudget, externalDelivery, cookieSecure, demoData, publicRegistration]);
+  }, [baseline, postDays, auditDays, exportDays, dailyBudget, externalDelivery, cookieSecure, demoData]);
 
   const savePolicies = async (event: FormEvent) => {
     event.preventDefault();
@@ -135,7 +149,7 @@ export default function AdminSettingsPage() {
           model_budget: { dailyBudgetUsd: budget },
           outbound: { externalDeliveryEnabled: externalDelivery },
           security: { sessionCookieSecureInProduction: cookieSecure },
-          features: { demoData, allowPublicRegistration: publicRegistration },
+          features: { demoData },
         },
       });
       const data = toRecord(response.data);
@@ -239,24 +253,25 @@ export default function AdminSettingsPage() {
                 <FormField label="模型每日预算（USD）" htmlFor="policy-budget"><Input id="policy-budget" type="number" value={dailyBudget} onChange={setDailyBudget} disabled={policyBusy} /></FormField>
                 <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5">
                   <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-foreground">外部投递总开关</span><Switch checked={externalDelivery} onCheckedChange={setExternalDelivery} ariaLabel="外部投递总开关" disabled={policyBusy} /></div>
-                  <p className="mt-1 text-[11px] leading-4 text-muted-foreground">仅对已启用、已审批且有权限的渠道生效。</p>
+                  <p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{outboundEffective ? "已生效" : "未生效"}（部署开关：{outboundEnvEnabled ? "开" : "关"}，运行时策略：{outboundPolicyEnabled ? "开" : "关"}）；仅对已启用、已审批且有权限的渠道生效。</p>
                 </div>
               </div>
               <div className="grid gap-2.5 sm:grid-cols-3">
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><span className="text-sm text-foreground">生产 Cookie 强制 Secure</span><Switch checked={cookieSecure} onCheckedChange={setCookieSecure} ariaLabel="生产 Cookie 强制 Secure" disabled={policyBusy} /></div>
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><span className="text-sm text-foreground">允许演示数据开关</span><Switch checked={demoData} onCheckedChange={setDemoData} ariaLabel="演示数据开关" disabled={policyBusy} /></div>
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><span className="text-sm text-foreground">允许公开注册</span><Switch checked={publicRegistration} onCheckedChange={setPublicRegistration} ariaLabel="允许公开注册" disabled={policyBusy} /></div>
+                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><div className="flex items-center justify-between gap-2"><span className="text-sm text-foreground">生产 Cookie 强制 Secure</span><Switch checked={cookieSecure} onCheckedChange={setCookieSecure} ariaLabel="生产 Cookie 强制 Secure" disabled={policyBusy} /></div><p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{cookieEffective ? "生效" : "不生效"}（{cookieProduction ? "生产环境" : "非生产环境，仅调试期不强制"}）；下次登录生效。</p></div>
+                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><div className="flex items-center justify-between gap-2"><span className="text-sm text-foreground">允许演示数据</span><Switch checked={demoData} onCheckedChange={setDemoData} ariaLabel="允许演示数据" disabled={policyBusy} /></div><p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{demoEffective ? "有效" : "关闭"}；不会立即创建或删除演示数据，下次种子/启动生效。</p></div>
+                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><p className="text-sm text-foreground">不提供公开注册</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground">账号由管理员创建；演示数据与登录方式开关不开放匿名注册。</p></div>
               </div>
 
               <div className="rounded-xl border border-border bg-background/55 px-3.5 py-3">
                 <p className="text-sm font-semibold text-foreground">保存前差异与影响</p>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">后端有效保留期：文章 {toText(effectiveRetention.postDays, "—")} 天 / 审计 {toText(effectiveRetention.auditDays, "—")} 天 / 导出 {toText(effectiveRetention.exportDays, "—")} 天；有效每日模型预算：{optionalText(effectiveBudget) ?? toText(effectiveBudget, "—")} USD。</p>
                 {policyDiff.length === 0 ? <p className="mt-1 text-xs leading-5 text-muted-foreground">当前没有修改。保存后将写入审计日志（脱敏差异），不会触发清理、外发或数据重建。</p> : (
                   <ul className="mt-2 space-y-2">
                     {policyDiff.map((item) => (
                       <li key={item.key} className="rounded-lg border border-border/80 bg-card px-3 py-2 text-xs leading-5">
                         <p className="font-medium text-foreground">{item.label}</p>
                         <p className="mt-0.5 text-muted-foreground"><span className="line-through">{item.before}</span> → <span className="font-medium text-foreground">{item.after}</span></p>
-                        <p className="mt-0.5 text-muted-foreground">{POLICY_IMPACT[item.key] ?? "保存后写入审计日志。"}</p>
+                        <p className="mt-0.5 text-muted-foreground">{POLICY_IMPACT[POLICY_KEY_BY_DIFF[item.key] ?? item.key] ?? "保存后写入审计日志。"}</p>
                       </li>
                     ))}
                   </ul>

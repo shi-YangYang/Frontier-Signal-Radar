@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 // beui.dev/components/motion/alert
 
 import { AlertCircle, CheckCircle2, Info, TriangleAlert, X } from "lucide-react";

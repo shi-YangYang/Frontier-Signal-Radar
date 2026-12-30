@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 
 import { X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";

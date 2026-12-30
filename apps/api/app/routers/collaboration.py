@@ -248,7 +248,15 @@ def _comment_or_404(db: DBSession, user, comment_id: str) -> Comment:
 
 
 def _can_moderate_comment(db: DBSession, user, comment: Comment) -> bool:
-    return comment.author_id == user.id or has_review_role(db, user, comment.visibility_scope_id)
+    return comment.author_id == user.id or has_review_role(
+        db,
+        user,
+        comment.visibility_scope_id,
+        classification=comment.classification,
+        owner_id=comment.author_id,
+        object_type="comment",
+        object_id=comment.id,
+    )
 
 
 @router.get("/comments")

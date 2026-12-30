@@ -80,16 +80,18 @@ scripts/                   初始化、演示数据、验证脚本
 
 ### 3.6 组织/权限与安全（F01）
 
-- 密码使用 scrypt 哈希；会话令牌仅存哈希，Cookie `HttpOnly/SameSite=Lax`；变更请求校验 CSRF 双提交令牌。登录限流；错误不透露用户是否存在。
-- 本地账号首管理员由环境变量/受控 CLI 初始化，日志不打印初始密码；禁止停用/删除最后一个有效管理员；停用用户递增 policyVersion、删除会话、取消排队生成/发送、任务转交/待分配。
+- 密码使用 scrypt（不可用时显式版本化 PBKDF2）哈希；会话令牌仅存以 `FSR_SECRET_KEY` 为密钥的 HMAC-SHA256 哈希，轮换密钥使现有会话失效；Cookie `HttpOnly/SameSite=Lax`，`Secure` 在 `FSR_ENV=production` 且运行时策略开启时设置；变更请求校验 CSRF 双提交令牌。登录限流；错误不透露用户是否存在。`FSR_AUTH_LOCAL_ENABLED=false` 时登录接口返回 403 `LOCAL_LOGIN_DISABLED`，providers 同步返回 `local=false`。
+- 本地账号首管理员必须显式提供 `FSR_ADMIN_PASSWORD`（或由 `scripts/create_admin.py` 交互读取），日志不打印初始密码；`FSR_ALLOW_DEFAULT_ADMIN=1` 不会回退演示口令，缺少显式密码时跳过并记录非敏感警告。禁止停用/删除最后一个有效管理员；停用用户递增 policyVersion、撤销全部会话、取消排队/运行中生成任务与待发投递、转交待办、写审计，以上在同一数据库事务提交，异常整体回滚。
 - 查询计数/排序/缓存/检索/分页前统一应用授权过滤；无读权对象用 404 语义，不泄漏标题/所在团队。
+- 审核能力按范围绑定：只有目标 scope 或其祖先 scope 的 reviewer/team_lead 成员（或显式 `review:decide` Grant allow）且对 Review 与目标对象本身具有读权时才可列出/读取/裁决；管理员运维身份不自动读取受限项目 Review，auditor 仅通过脱敏审计查看。审核提案创建与裁决均重新解析并鉴权目标报告/版本/画像/事件/证据，拒绝跨范围引用与生效。
+- 报告版本（含当前/旧版）逐版本按 audience scope/classification 重新鉴权；旧版入口不返回无权查看的当前版本正文或标识。线程历史逐答案重新鉴权，撤权答案不出现在 `/threads`、`/threads/{id}` 的问题/答案正文中；无可读答案的线程不返回或 404。
 - 站外/订阅地址/Webhook 出站做协议、主机、重定向、解析地址、体积、超时限制；采集器禁止访问内网/元数据地址（可配置允许目标）。日志不记录授权头、完整 Webhook、Cookie、提问与内部画像；审计脱敏另存。
 
 ## 4. 错误、幂等与异步
 
 - 响应读取返回 `{data, meta:{traceId, asOf, nextCursor}}`；创建返回 201；异步 202 + jobId；游标绑定查询/权限版本/排序值/ID，过期 410；`expectedVersion` 冲突 409；401/403/404/422/429/503 语义按任务书 4.4。
 - 错误体 `{error:{code,message,fieldErrors,traceId,retryable, ...}}`，禁止堆栈与密钥。
-- 写操作及状态转换支持 `Idempotency-Key`（用户+操作+键唯一，至少 24 小时，同键异体 409）；同时兼容前端显式 `expectedVersion` 并发控制。
+- 写操作及状态转换支持 `Idempotency-Key`（用户+操作+键唯一，至少 24 小时，同键异体 409）；同时兼容前端显式 `expectedVersion` 并发控制。全局幂等中间件覆盖 `/api/v1` 下 POST/PUT/PATCH/DELETE（`/auth/login` 除外）：从 Cookie/Bearer 解析有效会话用户，按 `(user_id, method:path, key)` 查询；命中未过期且请求体哈希相同直接重放缓存状态码/JSON，不同返回 409 `IDEMPOTENCY_KEY_REUSED`；仅保存 2xx JSON 响应（24h），异常、非 2xx、文件下载与大响应不缓存；CSRF 校验先于重放，中间件故障只返回通用错误不泄漏堆栈。接口内 `idempotent()` 使用独立 operation 命名空间，二者不冲突。
 - Job 账本在数据库：租约超时重领，generation 防旧任务回写；Redis 异常时数据库待处理任务保留，恢复后补发；定时计划按 `(schedule_id, local_date, window)` 防重。
 
 ## 5. 外部依赖与配置边界
@@ -102,5 +104,10 @@ scripts/                   初始化、演示数据、验证脚本
 | 采集 | RSS/人工提交 + 测试源；Mock HTTP 服务 | 授权 API/供应商/获准网页差异；出站白名单与 SSRF 防护 |
 | 数据库/队列 | SQLite + 内存任务/同步执行（测试）；Compose 可跑完整栈 | PostgreSQL + pgvector + Redis + Celery worker/beat |
 | 文件 | 本地私有目录（不公开直链） | 挂载卷或对象存储适配器 |
+
+### 5.1 运行时策略与生效边界
+
+- 管理员系统设置写入 `app_settings`，由 `app.services.runtime_policy` 统一读取并与环境变量默认合并：`retention` 读取 `postDays/auditDays/exportDays`（数据库优先，环境 `FSR_RETENTION_*`/`FSR_RETENTION_DAYS` 兜底），worker `maintenance` 下次运行生效；`model_budget.dailyBudgetUsd` 数据库优先、`FSR_MODEL_DAILY_BUDGET_USD` 兜底；`outbound.externalDeliveryEnabled` 与 `FSR_EXTERNAL_DELIVERY_ENABLED` 为 AND 门，渠道测试与 worker 投递均读取有效值；`security.sessionCookieSecureInProduction` 需生产环境且策略开启，下次登录/清 Cookie 生效；`features.demoData` 与 `FSR_DEMO_DATA` 为 OR 关系，下次种子/启动生效，保存策略不会立即创建或删除数据。
+- `features.allowPublicRegistration` 不保留（产品无公开注册），API 拒绝该字段，前端不再展示。策略 GET 返回 `settings` 与 `effective` 有效状态；PATCH 写脱敏审计，不暴露模型凭据等非策略 `app_settings`。
 
 所有外部账号、网关、模型密钥以配置接口抽象；未配置时界面明确标注不可用，不伪造连接成功。真实外发、生产部署、导入公司数据与授权动作需部署方确认后启用。

@@ -53,11 +53,13 @@ from ..models import (
     CollectionItem,
     Comment,
     Delivery,
+    Entity,
     Event,
     EventEvidence,
     EventMapping,
     EventRevision,
     Evidence,
+    Grant,
     InboxItem,
     Job,
     Membership,
@@ -87,19 +89,13 @@ from ..serializers import (
     review_dict,
     safe_channel_dict,
 )
-from ..services import ai, scoring
+from ..services import ai, runtime_policy, scoring
 
 router = APIRouter()
 REVIEW_KINDS = {"merge", "split", "correction", "retraction", "entity", "profile", "report", "other"}
 REVIEW_DECISIONS = {"approved", "rejected"}
 CHANNEL_KINDS = {"in_app", "webhook", "feishu", "wecom", "dingtalk", "email"}
-POLICY_DEFAULTS = {
-    "retention": {"postDays": 365, "auditDays": 730, "exportDays": 30},
-    "model_budget": {"dailyBudgetUsd": 20.0},
-    "outbound": {"externalDeliveryEnabled": False},
-    "security": {"sessionCookieSecureInProduction": True},
-    "features": {"demoData": False, "allowPublicRegistration": False},
-}
+POLICY_DEFAULTS = runtime_policy.POLICY_DEFAULTS
 ops_dependency = require_global_role("admin", "auditor")
 
 
@@ -322,6 +318,8 @@ def _apply_correction_review(db: DBSession, review: Review, actor: User) -> dict
     event = db.get(Event, str(event_id)) if event_id else None
     if event is None:
         raise ApiError(422, "REVIEW_TARGET_MISSING", "纠错关联事件不存在，无法应用。")
+    if event.scope_id != review.scope_id:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     if not can_read(db, actor, scope_id=event.scope_id, classification=event.classification, object_type="event", object_id=event.id):
         raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     kind = str(after.get("kind") or "other")
@@ -330,6 +328,11 @@ def _apply_correction_review(db: DBSession, review: Review, actor: User) -> dict
     evidence = db.get(Evidence, str(evidence_id)) if evidence_id else None
     if evidence_id and evidence is None:
         raise ApiError(422, "REVIEW_TARGET_MISSING", "纠错依据证据不存在。")
+    if evidence is not None:
+        if evidence.scope_id != review.scope_id:
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        if not can_read(db, actor, scope_id=evidence.scope_id, classification=evidence.classification, object_type="evidence", object_id=evidence.id):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     conflict = kind in ("conflict", "fact_error", "retraction")
     if conflict:
         event.verification = "disputed"
@@ -360,11 +363,23 @@ def _apply_correction_review(db: DBSession, review: Review, actor: User) -> dict
 def _apply_profile_review(db: DBSession, review: Review, actor: User, decision: str) -> dict:
     after = review.after or {}
     before = review.before or {}
-    profile_id = after.get("profileId") or before.get("profileId")
+    profile_id = after.get("profileId") or after.get("profile_id") or before.get("profileId") or before.get("profile_id")
     rev_no = after.get("rev") or before.get("rev") or review.target_rev or review.source_rev
     profile = db.get(Profile, str(profile_id)) if profile_id else None
     if profile is None or rev_no is None:
         return {}
+    if profile.scope_id != review.scope_id:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not can_read(
+        db,
+        actor,
+        scope_id=profile.scope_id,
+        classification=profile.classification,
+        owner_id=profile.owner_id,
+        object_type="profile",
+        object_id=profile.id,
+    ):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     try:
         rev_no_int = int(rev_no)
     except Exception:
@@ -400,20 +415,53 @@ def _apply_profile_review(db: DBSession, review: Review, actor: User, decision: 
 def _apply_report_review(db: DBSession, review: Review, actor: User, decision: str) -> dict:
     after = review.after or {}
     before = review.before or {}
-    edition_id = after.get("editionId") or before.get("editionId")
+    edition_id = (
+        after.get("editionId")
+        or after.get("edition_id")
+        or after.get("reportEditionId")
+        or after.get("report_edition_id")
+        or before.get("editionId")
+        or before.get("edition_id")
+        or before.get("reportEditionId")
+        or before.get("report_edition_id")
+    )
     edition = db.get(ReportEdition, str(edition_id)) if edition_id else None
     if edition is None:
-        report_id = after.get("reportId") or before.get("reportId")
+        report_id = after.get("reportId") or after.get("report_id") or before.get("reportId") or before.get("report_id")
         report = db.get(Report, str(report_id)) if report_id else None
         if report is not None:
             edition = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
     if edition is None:
         return {}
-    if edition.author_id == actor.id:
-        raise ApiError(403, "SELF_REVIEW", "作者不能审批自己的报告。")
     report = db.get(Report, edition.report_id)
     if report is None:
         return {}
+    if report.scope_id != review.scope_id:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not can_read(
+        db,
+        actor,
+        scope_id=report.scope_id,
+        classification=report.classification,
+        owner_id=report.owner_id,
+        object_type="report",
+        object_id=report.id,
+    ):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    audience_scope = edition.audience_scope_id or report.scope_id
+    audience_class = edition.audience_classification or report.classification
+    if not can_read(
+        db,
+        actor,
+        scope_id=audience_scope,
+        classification=audience_class,
+        owner_id=report.owner_id,
+        object_type="report",
+        object_id=report.id,
+    ):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if edition.author_id == actor.id or report.owner_id == actor.id:
+        raise ApiError(403, "SELF_REVIEW", "作者不能审批自己的报告。")
     if decision == "approved":
         if edition.status != "in_review":
             raise ApiError(409, "INVALID_STATE", "报告不在待审核状态。")
@@ -429,6 +477,274 @@ def _apply_report_review(db: DBSession, review: Review, actor: User, decision: s
     edition.version = int(edition.version or 0) + 1
     report.status = "rejected"
     return {"reportId": report.id, "editionId": edition.id, "rejected": True}
+
+
+_REVIEW_CLASS_RANK = {"internal": 0, "restricted": 1}
+
+
+def _review_container_value(container: Any, *keys: str) -> Any:
+    if not isinstance(container, dict):
+        return None
+    for key in keys:
+        if container.get(key) is not None and container.get(key) != "":
+            return container.get(key)
+    return None
+
+
+def _resolve_review_targets(
+    db: DBSession,
+    user: User,
+    *,
+    kind: str,
+    before: Any,
+    after: Any,
+    source_rev: Any = None,
+    target_rev: Any = None,
+    data: Optional[dict] = None,
+    expected_scope_id: Optional[str] = None,
+    expected_classification: Optional[str] = None,
+) -> dict:
+    """Resolve and authorize every object referenced by a review proposal.
+
+    Missing or unreadable targets use 404 semantics. Readable targets that span scopes are
+    rejected before any Review row is created, and decide_review re-runs this check so a
+    later scope move or access revocation cannot redirect an existing proposal.
+    """
+    data = data if isinstance(data, dict) else {}
+    before = before if isinstance(before, dict) else {}
+    after = after if isinstance(after, dict) else {}
+    scopes = set()
+    classifications: List[str] = []
+    events: Dict[str, Event] = {}
+    evidences: Dict[str, Evidence] = {}
+    profiles: Dict[str, Profile] = {}
+    profile_revisions: List[ProfileRevision] = []
+    reports: Dict[str, Report] = {}
+    editions: Dict[str, ReportEdition] = {}
+    entities: Dict[str, Entity] = {}
+
+    def add_target(obj: Any, object_type: str, bucket: dict, *, owner_id: Optional[str] = None) -> None:
+        if obj is None:
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        if not can_read(
+            db,
+            user,
+            scope_id=obj.scope_id,
+            classification=obj.classification,
+            owner_id=owner_id if owner_id is not None else getattr(obj, "owner_id", None),
+            object_type=object_type,
+            object_id=obj.id,
+        ):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        bucket[obj.id] = obj
+        scopes.add(obj.scope_id)
+        classifications.append(obj.classification)
+
+    # Events: explicit fields on the proposal plus event ids carried by sourceRev/targetRev.
+    for container in (before, after, data):
+        for key in ("eventId", "sourceEventId", "targetEventId"):
+            value = _review_container_value(container, key)
+            if value is not None:
+                event_id = _extract_event_id(db, value)
+                if event_id is None:
+                    raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+                add_target(db.get(Event, event_id), "event", events)
+    for value in (source_rev, target_rev):
+        if value is None or value == "":
+            continue
+        event_id = _extract_event_id(db, value)
+        if event_id is not None:
+            add_target(db.get(Event, event_id), "event", events)
+
+    # Evidence ids can be a single field or lists used by split proposals.
+    evidence_values: List[str] = []
+    for container in (before, after, data):
+        single = _review_container_value(container, "evidenceId", "evidence_id")
+        if single is not None:
+            evidence_values.append(str(single))
+        for key in ("evidenceIds", "splitEvidenceIds"):
+            values = container.get(key) if isinstance(container, dict) else None
+            if isinstance(values, list):
+                evidence_values.extend(str(item) for item in values if item)
+    for evidence_id in evidence_values:
+        add_target(db.get(Evidence, evidence_id), "evidence", evidences)
+
+    # Profile and optional revision reference.
+    profile_ids = set()
+    for container in (before, after, data):
+        value = _review_container_value(container, "profileId", "profile_id")
+        if value is not None:
+            profile_ids.add(str(value))
+    if len(profile_ids) > 1:
+        raise validation_error("profileId", "一次审核只能引用一个画像。", "multiple_targets")
+    for profile_id in profile_ids:
+        add_target(db.get(Profile, profile_id), "profile", profiles)
+
+    revision_values = []
+    for container in (before, after):
+        value = _review_container_value(container, "rev", "revision")
+        if value is not None:
+            revision_values.append(str(value).strip())
+    if kind == "profile":
+        for value in (source_rev, target_rev):
+            if value is not None and str(value).strip().isdigit():
+                revision_values.append(str(value).strip())
+    revision_values = list(dict.fromkeys(revision_values))
+    if len(revision_values) > 1:
+        raise validation_error("rev", "一次审核只能引用一个画像修订。", "multiple_targets")
+    if profiles and revision_values:
+        profile = next(iter(profiles.values()))
+        try:
+            revision_no = int(revision_values[0])
+        except (TypeError, ValueError):
+            raise validation_error("rev", "画像修订号必须是整数。", "invalid")
+        revision = db.scalar(
+            select(ProfileRevision).where(
+                ProfileRevision.profile_id == profile.id,
+                ProfileRevision.rev == revision_no,
+            )
+        )
+        if revision is None:
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        if not can_read(
+            db,
+            user,
+            scope_id=profile.scope_id,
+            classification=profile.classification,
+            owner_id=profile.owner_id,
+            object_type="profile",
+            object_id=profile.id,
+        ):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        profile_revisions.append(revision)
+
+    # Reports and report editions.
+    report_ids = set()
+    edition_ids = set()
+    for container in (before, after, data):
+        report_value = _review_container_value(container, "reportId", "report_id")
+        if report_value is not None:
+            report_ids.add(str(report_value))
+        edition_value = _review_container_value(
+            container, "editionId", "edition_id", "reportEditionId", "report_edition_id"
+        )
+        if edition_value is not None:
+            edition_ids.add(str(edition_value))
+    if len(report_ids) > 1 or len(edition_ids) > 1:
+        raise validation_error("reportId", "一次审核只能引用一个报告版本。", "multiple_targets")
+    for edition_id in edition_ids:
+        edition = db.get(ReportEdition, edition_id)
+        if edition is None:
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        if report_ids and edition.report_id not in report_ids:
+            raise validation_error("editionId", "报告版本不属于指定报告。", "target_mismatch")
+        report_ids.add(edition.report_id)
+        editions[edition.id] = edition
+    for report_id in report_ids:
+        add_target(db.get(Report, report_id), "report", reports)
+    for edition in editions.values():
+        report = reports.get(edition.report_id)
+        if report is None:
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        audience_scope = edition.audience_scope_id or report.scope_id
+        audience_class = edition.audience_classification or report.classification
+        if not can_read(
+            db,
+            user,
+            scope_id=audience_scope,
+            classification=audience_class,
+            owner_id=report.owner_id,
+            object_type="report",
+            object_id=report.id,
+        ):
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+        classifications.append(audience_class)
+
+    # Optional entity targets for entity review proposals.
+    entity_ids = set()
+    for container in (before, after, data):
+        value = _review_container_value(container, "entityId", "entity_id")
+        if value is not None:
+            entity_ids.add(str(value))
+    if len(entity_ids) > 1:
+        raise validation_error("entityId", "一次审核只能引用一个实体。", "multiple_targets")
+    for entity_id in entity_ids:
+        add_target(db.get(Entity, entity_id), "entity", entities)
+
+    if scopes:
+        if len(scopes) > 1:
+            raise validation_error("scopeId", "审核范围必须与目标对象范围一致。", "scope_mismatch")
+        scope_id = next(iter(scopes))
+        requested_scope = _review_container_value(data, "scopeId", "scope_id")
+        if requested_scope is not None and str(requested_scope) != scope_id:
+            if expected_scope_id is not None:
+                raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+            raise validation_error("scopeId", "审核范围必须与目标对象范围一致。", "scope_mismatch")
+        target_classification = max(
+            classifications or ["internal"], key=lambda item: _REVIEW_CLASS_RANK.get(item, 1)
+        )
+        requested_classification = _review_container_value(data, "classification")
+        if requested_classification is not None:
+            requested_classification = str(requested_classification)
+            if requested_classification not in _REVIEW_CLASS_RANK:
+                raise validation_error("classification", "classification 无效。", "invalid")
+            if _REVIEW_CLASS_RANK[requested_classification] < _REVIEW_CLASS_RANK.get(target_classification, 1):
+                if expected_classification is not None:
+                    raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+                raise validation_error("classification", "审核密级不能低于目标对象。", "classification_mismatch")
+            classification = requested_classification
+        else:
+            classification = target_classification
+    else:
+        requested_scope = _review_container_value(data, "scopeId", "scope_id")
+        if not requested_scope:
+            company = db.get(Scope, "company")
+            requested_scope = company.id if company is not None else None
+        if not requested_scope or db.get(Scope, str(requested_scope)) is None:
+            raise validation_error("scopeId", "请提供有效的审核范围。", "invalid")
+        scope_id = str(requested_scope)
+        classification = str(_review_container_value(data, "classification") or "internal")
+        if classification not in _REVIEW_CLASS_RANK:
+            raise validation_error("classification", "classification 无效。", "invalid")
+
+    if not can_read(db, user, scope_id=scope_id, classification=classification):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if expected_scope_id is not None and scope_id != expected_scope_id:
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if expected_classification is not None and _REVIEW_CLASS_RANK.get(classification, 1) > _REVIEW_CLASS_RANK.get(expected_classification, 1):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+
+    primary_type = None
+    primary_id = None
+    primary_owner = None
+    for object_type, bucket in (
+        ("event", events),
+        ("profile", profiles),
+        ("report", reports),
+        ("evidence", evidences),
+        ("entity", entities),
+    ):
+        if bucket:
+            obj = next(iter(bucket.values()))
+            primary_type = object_type
+            primary_id = obj.id
+            primary_owner = getattr(obj, "owner_id", None)
+            break
+
+    return {
+        "scope_id": scope_id,
+        "classification": classification,
+        "events": events,
+        "evidences": evidences,
+        "profiles": profiles,
+        "profile_revisions": profile_revisions,
+        "reports": reports,
+        "editions": editions,
+        "entities": entities,
+        "primary_type": primary_type,
+        "primary_id": primary_id,
+        "primary_owner": primary_owner,
+    }
 
 
 @router.post("/reviews")
@@ -457,47 +773,30 @@ def create_review(
         after["targetEventId"] = str(target_event_id)
     if evidence_id:
         after["evidenceId"] = str(evidence_id)
+    top_event_id = pick(data, "eventId", "event_id")
+    if top_event_id and not (before.get("eventId") or after.get("eventId")):
+        after["eventId"] = str(top_event_id)
     source_rev = pick(data, "sourceRev", "source_rev") or before.get("sourceEventId")
     target_rev = pick(data, "targetRev", "target_rev") or after.get("targetEventId")
+    targets = _resolve_review_targets(
+        db,
+        user,
+        kind=kind,
+        before=before,
+        after=after,
+        source_rev=source_rev,
+        target_rev=target_rev,
+        data=data,
+    )
+    scope_id = targets["scope_id"]
+    classification = targets["classification"]
     source_ev = None
-    target_ev = None
-    if source_rev:
-        sid = _extract_event_id(db, source_rev)
-        if sid:
-            source_ev = db.get(Event, sid)
-            if source_ev is None or not can_read(db, user, scope_id=source_ev.scope_id, classification=source_ev.classification, object_type="event", object_id=source_ev.id):
-                raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-    if target_rev and kind in ("merge", "split"):
-        tid = _extract_event_id(db, target_rev)
-        if tid:
-            target_ev = db.get(Event, tid)
-            if target_ev is None or not can_read(db, user, scope_id=target_ev.scope_id, classification=target_ev.classification, object_type="event", object_id=target_ev.id):
-                raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-            if source_ev is not None:
-                source_ev = source_ev
-    if evidence_id:
-        ev = db.get(Evidence, str(evidence_id))
-        if ev is None or not can_read(db, user, scope_id=ev.scope_id, classification=ev.classification, object_type="evidence", object_id=ev.id):
-            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-    scope_id = pick(data, "scopeId", "scope_id") or (source_ev.scope_id if source_ev else (target_ev.scope_id if target_ev else None))
-    classification = data.get("classification") or (source_ev.classification if source_ev else "internal")
-    if not scope_id and kind == "profile" and (after.get("profileId") or before.get("profileId")):
-        profile = db.get(Profile, str(after.get("profileId") or before.get("profileId")))
-        if profile is not None:
-            scope_id = profile.scope_id
-            classification = profile.classification
-    if not scope_id and kind == "report" and (after.get("reportId") or before.get("reportId")):
-        report = db.get(Report, str(after.get("reportId") or before.get("reportId")))
-        if report is not None:
-            scope_id = report.scope_id
-            classification = report.classification
-    if not scope_id:
-        company = db.get(Scope, "company")
-        scope_id = company.id if company is not None else None
-    if not scope_id or db.get(Scope, scope_id) is None:
-        raise validation_error("scopeId", "请提供有效的审核范围。", "invalid")
-    if not can_read(db, user, scope_id=scope_id, classification=classification):
-        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    for event in targets["events"].values():
+        if source_rev and _extract_event_id(db, source_rev) == event.id:
+            source_ev = event
+            break
+    if source_ev is None and targets["events"]:
+        source_ev = next(iter(targets["events"].values()))
     title = optional_text(data, "title", max_len=255)
     if not title:
         if source_ev is not None:
@@ -513,7 +812,15 @@ def create_review(
         )
         db.add(review)
         db.flush()
-        for reviewer in reviewers_for_scope(db, scope_id, exclude_user_id=user.id):
+        for reviewer in reviewers_for_scope(
+            db,
+            scope_id,
+            exclude_user_id=user.id,
+            classification=classification,
+            owner_id=targets["primary_owner"],
+            object_type=targets["primary_type"],
+            object_id=targets["primary_id"],
+        ):
             notify_user(
                 db, reviewer.id, kind="todo", title=f"待审提案：{title}"[:500],
                 body="有新的治理提案待复核。", event_id=source_ev.id if source_ev else None,
@@ -538,9 +845,27 @@ def list_reviews(
     db: DBSession = Depends(get_db),
 ):
     is_admin = "admin" in (user.roles or [])
-    global_reviewer = bool(set(user.roles or []) & {"reviewer", "team_lead"})
-    has_local_review_role = any(m.role in ("reviewer", "team_lead") for m in user_memberships(db, user.id))
-    if not (is_admin or global_reviewer or has_local_review_role):
+    memberships = user_memberships(db, user.id)
+    has_review_capability = any(m.role in ("reviewer", "team_lead") for m in memberships)
+    if not has_review_capability and set(user.roles or []) & {"reviewer", "team_lead"} and memberships:
+        has_review_capability = True
+    if not has_review_capability:
+        now = utcnow()
+        for grant in db.scalars(
+            select(Grant).where(
+                Grant.user_id == user.id,
+                Grant.action == "review:decide",
+                Grant.effect == "allow",
+            )
+        ).all():
+            until = grant.until
+            if until is not None:
+                until = until if until.tzinfo is not None else until.replace(tzinfo=now.tzinfo)
+                if until <= now:
+                    continue
+            has_review_capability = True
+            break
+    if not (is_admin or has_review_capability):
         raise ApiError(403, "FORBIDDEN", "需要审核人或团队负责人权限。")
     limit_value = limit_param(limit, default=100)
     stmt = select(Review).order_by(Review.created_at.desc())
@@ -553,11 +878,27 @@ def list_reviews(
     rows = db.scalars(stmt).all()
     visible = []
     for review in rows:
-        if is_admin or global_reviewer:
-            visible.append(review)
-        elif has_review_role(db, user, review.scope_id) or review.created_by == user.id:
-            if review.created_by == user.id or can_read(db, user, scope_id=review.scope_id, classification=review.classification, object_type="review", object_id=review.id):
-                visible.append(review)
+        if not can_read(
+            db,
+            user,
+            scope_id=review.scope_id,
+            classification=review.classification,
+            owner_id=review.created_by,
+            object_type="review",
+            object_id=review.id,
+        ):
+            continue
+        if not is_admin and not has_review_role(
+            db,
+            user,
+            review.scope_id,
+            classification=review.classification,
+            owner_id=review.created_by,
+            object_type="review",
+            object_id=review.id,
+        ):
+            continue
+        visible.append(review)
     return wrap({"items": [review_dict(db, r) for r in visible[:limit_value]], "total": len(visible)}, request)
 
 
@@ -565,7 +906,28 @@ def list_reviews(
 def get_review(review_id: str, request: Request, user=Depends(get_current_user), db: DBSession = Depends(get_db)):
     review = found_or_404(db.get(Review, review_id))
     is_admin = "admin" in (user.roles or [])
-    if not (is_admin or has_review_role(db, user, review.scope_id) or review.created_by == user.id):
+    if not can_read(
+        db,
+        user,
+        scope_id=review.scope_id,
+        classification=review.classification,
+        owner_id=review.created_by,
+        object_type="review",
+        object_id=review.id,
+    ):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
+    if not (
+        is_admin
+        or has_review_role(
+            db,
+            user,
+            review.scope_id,
+            classification=review.classification,
+            owner_id=review.created_by,
+            object_type="review",
+            object_id=review.id,
+        )
+    ):
         raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     return wrap(review_dict(db, review), request)
 
@@ -586,16 +948,44 @@ def decide_review(
     reason = str(data.get("reason") or "").strip()
     if decision_raw == "rejected" and not reason:
         raise validation_error("reason", "拒绝审核必须填写理由。", "required")
+    if not can_read(
+        db,
+        user,
+        scope_id=review.scope_id,
+        classification=review.classification,
+        owner_id=review.created_by,
+        object_type="review",
+        object_id=review.id,
+    ):
+        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     if review.created_by == user.id:
         raise ApiError(403, "SELF_REVIEW", "不能裁决自己创建的审核提案。")
-    if not has_review_role(db, user, review.scope_id):
+    if not has_review_role(
+        db,
+        user,
+        review.scope_id,
+        classification=review.classification,
+        owner_id=review.created_by,
+        object_type="review",
+        object_id=review.id,
+    ):
         raise ApiError(403, "FORBIDDEN", "需要该范围的审核人或团队负责人权限。")
-    if not can_read(db, user, scope_id=review.scope_id, classification=review.classification, object_type="review", object_id=review.id):
-        raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     if review.status != "pending":
         raise ApiError(409, "REVIEW_ALREADY_DECIDED", "该审核已处理，不能重复裁决。")
 
     def handler():
+        _resolve_review_targets(
+            db,
+            user,
+            kind=review.kind,
+            before=review.before or {},
+            after=review.after or {},
+            source_rev=review.source_rev,
+            target_rev=review.target_rev,
+            data={"scopeId": review.scope_id, "classification": review.classification},
+            expected_scope_id=review.scope_id,
+            expected_classification=review.classification,
+        )
         applied: dict = {}
         after = dict(review.after or {})
         if decision_raw == "approved":
@@ -608,6 +998,8 @@ def decide_review(
                 target = db.get(Event, target_id) if target_id else None
                 if source is None or target is None:
                     raise ApiError(422, "REVIEW_TARGET_MISSING", "合并需要 sourceEventId 与 targetEventId。")
+                if source.scope_id != review.scope_id or target.scope_id != review.scope_id:
+                    raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
                 if not can_read(db, user, scope_id=source.scope_id, classification=source.classification, object_type="event", object_id=source.id) or not can_read(db, user, scope_id=target.scope_id, classification=target.classification, object_type="event", object_id=target.id):
                     raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
                 applied = _merge_events(db, source, target, review, user)
@@ -617,9 +1009,13 @@ def decide_review(
                 source = db.get(Event, source_id) if source_id else None
                 if source is None:
                     raise ApiError(422, "REVIEW_TARGET_MISSING", "拆分需要来源事件。")
+                if source.scope_id != review.scope_id:
+                    raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
                 if not can_read(db, user, scope_id=source.scope_id, classification=source.classification, object_type="event", object_id=source.id):
                     raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
                 target = db.get(Event, target_id) if target_id else None
+                if target is not None and target.scope_id != review.scope_id:
+                    raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
                 if target is None:
                     # A split proposal may carry a newEvent payload (fields for a new event).
                     new_event = after.get("newEvent") if isinstance(after.get("newEvent"), dict) else None
@@ -677,13 +1073,23 @@ def decide_review(
         if applied:
             after["applied"] = applied
             review.after = after
-        notify_user(
-            db, review.created_by, kind="update" if decision_raw == "approved" else "todo",
-            title=f"审核{('通过' if decision_raw == 'approved' else '被拒绝')}：{review.title}"[:500],
-            body=(reason or ("审核已通过。" if decision_raw == "approved" else "审核被拒绝。"))[:500],
-            dedupe_key=f"review-decision:{review.id}:{review.created_by}",
-            reason={"reviewId": review.id, "decision": decision_raw, "objectType": review.kind, "objectId": review.source_rev or review.id},
-        )
+        creator = db.get(User, review.created_by) if review.created_by else None
+        if creator is not None and can_read(
+            db,
+            creator,
+            scope_id=review.scope_id,
+            classification=review.classification,
+            owner_id=review.created_by,
+            object_type="review",
+            object_id=review.id,
+        ):
+            notify_user(
+                db, review.created_by, kind="update" if decision_raw == "approved" else "todo",
+                title=f"审核{('通过' if decision_raw == 'approved' else '被拒绝')}：{review.title}"[:500],
+                body=(reason or ("审核已通过。" if decision_raw == "approved" else "审核被拒绝。"))[:500],
+                dedupe_key=f"review-decision:{review.id}:{review.created_by}",
+                reason={"reviewId": review.id, "decision": decision_raw, "objectType": review.kind, "objectId": review.source_rev or review.id},
+            )
         audit_event(
             db, request, user, "review.decision", "review", review.id, scope_id=review.scope_id,
             diff={"kind": review.kind, "decision": decision_raw, "applied": applied},
@@ -703,13 +1109,46 @@ def decide_review(
 
 
 def _policy_items(db: DBSession) -> dict:
-    settings = {}
-    for key, value in POLICY_DEFAULTS.items():
-        settings[key] = copy.deepcopy(value)
-    rows = db.scalars(select(AppSetting).order_by(AppSetting.key.asc())).all()
-    for row in rows:
-        settings[row.key] = sanitize(row.value)
-    return settings
+    return runtime_policy.policy_settings(db)
+
+
+def _policy_payload(db: DBSession) -> dict:
+    settings = _policy_items(db)
+    rows = db.scalars(
+        select(AppSetting)
+        .where(AppSetting.key.in_(list(runtime_policy.POLICY_DEFAULTS)))
+        .order_by(AppSetting.key.asc())
+    ).all()
+    items = [
+        {
+            "key": row.key,
+            "value": sanitize(settings.get(row.key, row.value)),
+            "updatedBy": row.updated_by,
+            "updatedAt": iso(row.updated_at),
+        }
+        for row in rows
+    ]
+    return {"items": items, "settings": settings, "effective": runtime_policy.get_effective_policies(db)}
+
+
+def _normalize_policy_update(key: str, value: Any, current: dict) -> Any:
+    if key in runtime_policy.POLICY_DEFAULTS:
+        if not isinstance(value, dict):
+            raise validation_error(key, "策略值必须是对象。", "type_error")
+        if key == "features" and (
+            "allowPublicRegistration" in value or "allow_public_registration" in value
+        ):
+            raise validation_error(
+                "allowPublicRegistration",
+                "产品不支持公开注册，该开关已移除。",
+                "unsupported",
+            )
+        try:
+            return runtime_policy.normalize_section(key, value, current, strict=True)
+        except ValueError as exc:
+            raise validation_error(key, f"{key} 配置无效：{exc}", "invalid")
+    stored = value if isinstance(value, dict) else {"value": value}
+    return sanitize(stored)
 
 
 def _mask_ref(ref: Optional[str]) -> Optional[str]:
@@ -774,10 +1213,7 @@ def _model_status(db: DBSession) -> dict:
 
 @router.get("/admin/policies")
 def get_policies(request: Request, user=Depends(require_global_role("admin")), db: DBSession = Depends(get_db)):
-    settings = _policy_items(db)
-    rows = db.scalars(select(AppSetting).order_by(AppSetting.key.asc())).all()
-    items = [{"key": row.key, "value": sanitize(row.value), "updatedBy": row.updated_by, "updatedAt": iso(row.updated_at)} for row in rows]
-    return wrap({"items": items, "settings": settings}, request)
+    return wrap(_policy_payload(db), request)
 
 
 @router.patch("/admin/policies")
@@ -806,27 +1242,15 @@ def patch_policies(
     def handler():
         changed = []
         now = utcnow()
+        before_settings = _policy_items(db)
+        after_values: Dict[str, Any] = {}
         for key, value in updates.items():
             key = str(key)
             if key == "modelBudget":
                 key = "model_budget"
             if not re.match(r"^[a-z][a-z0-9_]{1,60}$", key):
                 raise validation_error("settings", f"配置键无效：{key}", "invalid")
-            stored = value if isinstance(value, dict) else {"value": value}
-            if key == "outbound" and isinstance(value, dict):
-                # Keep policy display consistent and never expose secret material.
-                stored = {
-                    "externalDeliveryEnabled": parse_bool(value.get("externalDeliveryEnabled"), False),
-                    **{k: v for k, v in value.items() if k != "externalDeliveryEnabled" and "secret" not in str(k).lower() and "token" not in str(k).lower()},
-                }
-            if key == "model_budget" and isinstance(value, dict):
-                normalized = dict(value)
-                if "dailyBudgetUsd" not in normalized:
-                    for alias in ("dailyLimitUsd", "daily_budget_usd", "limitUsd", "budgetUsd"):
-                        if alias in value:
-                            normalized["dailyBudgetUsd"] = value[alias]
-                            break
-                stored = normalized
+            stored = _normalize_policy_update(key, value, before_settings.get(key, {}))
             row = db.scalar(select(AppSetting).where(AppSetting.key == key))
             if row is None:
                 row = AppSetting(key=key, value=stored, updated_by=user.id)
@@ -836,9 +1260,22 @@ def patch_policies(
                 row.updated_by = user.id
                 row.updated_at = now
             changed.append(key)
-        audit_event(db, request, user, "admin.policies.update", "app_setting", ",".join(changed)[:64], diff={"keys": changed})
+            after_values[key] = stored
+        audit_diff: Dict[str, Any] = {"keys": changed}
+        for key in changed:
+            if key in runtime_policy.POLICY_DEFAULTS:
+                audit_diff[key] = {"before": before_settings.get(key, {}), "after": after_values.get(key, {})}
+        audit_event(
+            db,
+            request,
+            user,
+            "admin.policies.update",
+            "app_setting",
+            ",".join(changed)[:64],
+            diff=sanitize(audit_diff),
+        )
         db.commit()
-        return wrap({"updated": changed, "settings": _policy_items(db)}, request), 200
+        return wrap({"updated": changed, **_policy_payload(db)}, request), 200
 
     return idempotent(db, user, request, "admin.policies.update", data, handler)
 
@@ -900,16 +1337,32 @@ def test_channel(
     db: DBSession = Depends(get_db),
 ):
     channel = found_or_404(db.get(Channel, channel_id))
-    settings = get_settings()
     now = utcnow()
     if channel.kind == "in_app":
         receipt = {"state": "delivered", "mock": True, "channel": "in_app", "channelName": channel.name, "testedAt": now.isoformat()}
     else:
         if not channel.approved or not channel.enabled:
             raise ApiError(403, "CHANNEL_NOT_APPROVED", "外部渠道未启用或未审批，未执行外发测试。")
-        if not settings.external_delivery_enabled:
-            raise ApiError(503, "EXTERNAL_DELIVERY_DISABLED", "外部投递开关未开启，未执行外发测试。")
-        receipt = {"state": "mock_delivered", "mock": True, "external": True, "channel": channel.kind, "channelName": channel.name, "testedAt": now.isoformat(), "note": "本地环境未发起真实外部请求，仅返回 Mock 回执。"}
+        delivery_status = runtime_policy.external_delivery_status(db)
+        if not delivery_status["enabled"]:
+            if not delivery_status["envEnabled"] and not delivery_status["policyEnabled"]:
+                reason = "部署配置与运行时策略均未开启"
+            elif not delivery_status["envEnabled"]:
+                reason = "部署配置 FSR_EXTERNAL_DELIVERY_ENABLED 未开启"
+            else:
+                reason = "运行时策略 externalDeliveryEnabled 未开启"
+            raise ApiError(
+                503,
+                "EXTERNAL_DELIVERY_DISABLED",
+                f"外部投递未生效（{reason}），未执行外发测试。",
+                policyEnabled=delivery_status["policyEnabled"],
+                envEnabled=delivery_status["envEnabled"],
+            )
+        raise ApiError(
+            503,
+            "EXTERNAL_ADAPTER_NOT_CONFIGURED",
+            "尚未接入真实外部发送适配器，未发起外发测试。",
+        )
     audit_event(db, request, user, "admin.channel.test", "channel", channel.id, scope_id=channel.scope_id, diff={"kind": channel.kind, "mock": True, "noExternalRequest": True})
     db.commit()
     return wrap({"channelId": channel.id, "kind": channel.kind, "receipt": receipt, "testedAt": now.isoformat(), "mock": True, "noExternalRequest": True}, request)

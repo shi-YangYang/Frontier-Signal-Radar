@@ -18,6 +18,7 @@ from .models import (
     EventMapping,
     EventRevision,
     Evidence,
+    Grant,
     InboxItem,
     Membership,
     ObjectACL,
@@ -319,16 +320,63 @@ def _governance_scope_ids(db: DBSession, scope_id: str) -> set:
     return {s.id for s in scope_ancestors(db, scope_id) if s.kind != "company"}
 
 
-def has_review_role(db: DBSession, user: User, scope_id: str) -> bool:
+def _review_role_at_scope(db: DBSession, user: User, scope_id: str) -> bool:
+    ancestors = scope_ancestors(db, scope_id)
+    if not ancestors:
+        return False
+    ancestor_ids = {s.id for s in ancestors}
+    memberships = [m for m in user_memberships(db, user.id) if m.scope_id in ancestor_ids]
+    if any(m.role in ("reviewer", "team_lead") for m in memberships):
+        return True
+    global_review_roles = set(user.roles or []) & {"reviewer", "team_lead"}
+    if global_review_roles and memberships:
+        return True
+    now = utcnow()
+    grants = db.scalars(
+        select(Grant).where(
+            Grant.user_id == user.id,
+            Grant.scope_id.in_(ancestor_ids),
+            Grant.action == "review:decide",
+        )
+    ).all()
+    allowed = False
+    for grant in grants:
+        if grant.until is not None:
+            until = grant.until if grant.until.tzinfo is not None else grant.until.replace(tzinfo=now.tzinfo)
+            if until <= now:
+                continue
+        if grant.effect == "deny":
+            return False
+        if grant.effect == "allow":
+            allowed = True
+    return allowed
+
+
+def has_review_role(
+    db: DBSession,
+    user: User,
+    scope_id: str,
+    *,
+    classification: str = "internal",
+    owner_id: Optional[str] = None,
+    object_type: Optional[str] = None,
+    object_id: Optional[str] = None,
+) -> bool:
     if not is_active(user):
         return False
-    if set(user.roles or []) & {"reviewer", "team_lead"}:
-        return True
-    # A reviewer/team_lead role is a governance capability, but callers must still pass
-    # can_read on the exact object scope/classification. This lets e.g. a product-team
-    # reviewer approve a company-wide event correction they can read, without granting
-    # any access to restricted scopes they cannot read.
-    return any(m.role in ("reviewer", "team_lead") for m in user_memberships(db, user.id))
+    if not _review_role_at_scope(db, user, scope_id):
+        return False
+    # Review capability never bypasses object read authorization. Callers pass the target
+    # object's scope/classification/ownership so restricted or revoked targets stay hidden.
+    return can_read(
+        db,
+        user,
+        scope_id=scope_id,
+        classification=classification,
+        owner_id=owner_id,
+        object_type=object_type,
+        object_id=object_id,
+    )
 
 
 def has_scope_lead_role(db: DBSession, user: User, scope_id: str) -> bool:
@@ -347,25 +395,45 @@ def can_manage_rule(db: DBSession, user: User, rule) -> bool:
         return True
     if "admin" in (user.roles or []):
         return True
-    return has_review_role(db, user, rule.scope_id) and can_read(
-        db, user, scope_id=rule.scope_id, classification=rule.classification, object_type="rule", object_id=rule.id
+    return has_review_role(
+        db,
+        user,
+        rule.scope_id,
+        classification=rule.classification,
+        owner_id=rule.owner_id,
+        object_type="rule",
+        object_id=rule.id,
     )
 
 
-def reviewers_for_scope(db: DBSession, scope_id: str, exclude_user_id: Optional[str] = None) -> List[User]:
-    ancestors = _governance_scope_ids(db, scope_id)
+def reviewers_for_scope(
+    db: DBSession,
+    scope_id: str,
+    exclude_user_id: Optional[str] = None,
+    *,
+    classification: str = "internal",
+    owner_id: Optional[str] = None,
+    object_type: Optional[str] = None,
+    object_id: Optional[str] = None,
+) -> List[User]:
     found: dict = {}
     users = db.scalars(select(User).where(User.status == "active")).all()
     for user in users:
         if exclude_user_id and user.id == exclude_user_id:
             continue
-        if set(user.roles or []) & {"reviewer", "team_lead"}:
-            found[user.id] = user
+        if not _review_role_at_scope(db, user, scope_id):
             continue
-        for m in user_memberships(db, user.id):
-            if m.scope_id in ancestors and m.role in ("reviewer", "team_lead"):
-                found[user.id] = user
-                break
+        if not can_read(
+            db,
+            user,
+            scope_id=scope_id,
+            classification=classification,
+            owner_id=owner_id,
+            object_type=object_type,
+            object_id=object_id,
+        ):
+            continue
+        found[user.id] = user
     return list(found.values())
 
 

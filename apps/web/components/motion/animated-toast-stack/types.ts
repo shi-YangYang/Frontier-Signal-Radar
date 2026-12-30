@@ -1,3 +1,4 @@
+// beui.dev — MIT (github.com/starc007/ui-components)
 import type { MouseEvent, ReactNode } from "react";
 
 export type ToastStatus = "neutral" | "info" | "loading" | "success" | "warning" | "error";

@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 
 import { useIsPresent } from "motion/react";
 import { type CSSProperties, type ReactNode, type Ref, useCallback, useState } from "react";

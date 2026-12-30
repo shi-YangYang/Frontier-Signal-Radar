@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 
 import { motion } from "motion/react";
 import { SPRING_LAYOUT } from "@/lib/ease";

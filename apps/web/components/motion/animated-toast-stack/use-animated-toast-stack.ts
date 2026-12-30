@@ -1,4 +1,5 @@
 "use client";
+// beui.dev — MIT (github.com/starc007/ui-components)
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nextToastId, trackPromise, upsertToast } from "./toast-store";

@@ -1,3 +1,4 @@
+// beui.dev — MIT (github.com/starc007/ui-components)
 import { isValidElement, type ReactNode } from "react";
 import type {
   AnimatedToast,

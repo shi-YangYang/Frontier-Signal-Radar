@@ -116,7 +116,7 @@ docker compose -f infra/docker-compose.yml --env-file infra/.env.example config 
 bash scripts/verify.sh        # 依次运行 API 测试、前端 typecheck/build、worker/shell 语法与 Compose 配置
 ```
 
-AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地已通过 API pytest（46 项）、前端 typecheck/build、空库 Alembic 升级与 `bash scripts/verify.sh`；逐项测试映射与独立验收仍在进行，因此本 README 不声称所有验收已通过，实际证据与逐项状态以该文件为准。**企业集成需环境联调**——OIDC/LDAP、真实模型网关与外部通知渠道需要目标环境；完整 Compose 栈、PostgreSQL/Redis 联调、备份恢复演练与容量验证也需要真实环境。目前这些部分只在本地执行过 `docker compose config`、基于 SQLite 的 worker 逻辑冒烟、API 测试套件与前端构建。
+AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地已通过 API pytest（66 项）、前端 typecheck/build、空库 Alembic 升级与 `bash scripts/verify.sh`；逐项测试映射与独立验收仍在进行，因此本 README 不声称所有验收已通过，实际证据与逐项状态以该文件为准。**企业集成需环境联调**——OIDC/LDAP、真实模型网关与外部通知渠道需要目标环境；完整 Compose 栈、PostgreSQL/Redis 联调、备份恢复演练与容量验证也需要真实环境。目前这些部分只在本地执行过 `docker compose config`、基于 SQLite 的 worker 逻辑冒烟、API 测试套件与前端构建。
 
 ## 项目结构
 
