@@ -2,8 +2,6 @@
   <section class="page-fit">
     <PageHeader :subtitle="t('delivery.subtitle')" :title="t('nav.deliveryEvents')" />
 
-    <ToastNotice :message="notice" :danger="noticeDanger" />
-
     <div class="panel">
       <form class="filter-form panel-toolbar" @submit.prevent="applyFilters">
         <label>
@@ -84,7 +82,7 @@
         :busy="busy"
         :pagination="pagination"
         @change-page="loadPage"
-        @invalid-page="setNotice(t('notice.invalidPage'), true)"
+        @invalid-page="feedback.error(t('notice.invalidPage'))"
       />
     </div>
 
@@ -132,7 +130,7 @@ import EmptyState from '../components/EmptyState.vue';
 import PageHeader from '../components/PageHeader.vue';
 import PaginationBar from '../components/PaginationBar.vue';
 import StatusBadge from '../components/StatusBadge.vue';
-import ToastNotice from '../components/ToastNotice.vue';
+import { feedback } from '../feedback';
 import { t } from '../i18n';
 import {
   DEFAULT_PAGE_SIZE,
@@ -147,8 +145,6 @@ const clearHistoryOpen = ref(false);
 const deleteTarget = ref<DeliveryEvent | null>(null);
 const deliveryEvents = ref<DeliveryEvent[]>([]);
 const filters = reactive({ from: '', to: '' });
-const notice = ref('');
-const noticeDanger = ref(false);
 const pagination = ref<AdminPagination>({
   page: 1,
   pageSize: DEFAULT_PAGE_SIZE,
@@ -184,10 +180,10 @@ async function loadPage(page: number, options: { silent?: boolean } = {}): Promi
     pagination.value = result.pagination;
 
     if (options.silent !== true) {
-      setNotice(t('notice.refreshed', { time: new Date().toLocaleString() }));
+      feedback.success(t('notice.refreshed', { time: new Date().toLocaleString() }));
     }
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
@@ -197,7 +193,7 @@ async function applyFilters(): Promise<void> {
   const errorKey = validateTimeRange(filters.from, filters.to);
 
   if (errorKey !== null) {
-    setNotice(t('notice.invalidTimeRange'), true);
+    feedback.error(t('notice.invalidTimeRange'));
     return;
   }
 
@@ -247,9 +243,9 @@ async function confirmDelete(): Promise<void> {
     await deleteDeliveryEvent(deleteTarget.value.id);
     deleteTarget.value = null;
     await loadPage(pagination.value.page, { silent: true });
-    setNotice(t('notice.deliveryEventDeleted'));
+    feedback.success(t('notice.deliveryEventDeleted'));
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
@@ -282,9 +278,9 @@ async function confirmBatchDelete(): Promise<void> {
     batchDeleteOpen.value = false;
     clearSelection();
     await loadPage(pagination.value.page, { silent: true });
-    setNotice(t('notice.deliveryEventsBatchDeleted', { count: result.deletedCount }));
+    feedback.success(t('notice.deliveryEventsBatchDeleted', { count: result.deletedCount }));
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
@@ -298,9 +294,9 @@ async function confirmClearHistory(): Promise<void> {
     clearHistoryOpen.value = false;
     clearSelection();
     await loadPage(1, { silent: true });
-    setNotice(formatClearHistoryNotice(result.deletedCount, result.retainedActiveCount));
+    feedback.success(formatClearHistoryNotice(result.deletedCount, result.retainedActiveCount));
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
@@ -335,11 +331,6 @@ function toggleSelectCurrentPage(): void {
 
 function clearSelection(): void {
   selectedIds.value = new Set();
-}
-
-function setNotice(message: string, danger = false): void {
-  notice.value = message;
-  noticeDanger.value = danger;
 }
 
 function formatClearHistoryNotice(deletedCount: number, retainedActiveCount: number): string {

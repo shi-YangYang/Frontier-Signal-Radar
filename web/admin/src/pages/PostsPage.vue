@@ -14,8 +14,6 @@
       </div>
     </PageHeader>
 
-    <ToastNotice :message="notice" :danger="noticeDanger" />
-
     <div class="panel posts-filter-panel">
       <form class="posts-filter-form" @submit.prevent="applyFilters">
         <div class="posts-filter-primary">
@@ -207,7 +205,7 @@
         :busy="busy"
         :pagination="pagination"
         @change-page="loadPage"
-        @invalid-page="setNotice(t('notice.invalidPage'), true)"
+        @invalid-page="feedback.error(t('notice.invalidPage'))"
       />
     </div>
 
@@ -353,7 +351,7 @@ import PageHeader from '../components/PageHeader.vue';
 import PaginationBar from '../components/PaginationBar.vue';
 import SelectControl from '../components/SelectControl.vue';
 import StatusBadge from '../components/StatusBadge.vue';
-import ToastNotice from '../components/ToastNotice.vue';
+import { feedback } from '../feedback';
 import { t } from '../i18n';
 import { DEFAULT_PAGE_SIZE, dash, formatRelativeTime, validateTimeRange } from '../utils';
 
@@ -398,8 +396,6 @@ const repostOptions = computed<{ label: string; value: PostBooleanFilter }[]>(()
   { label: t('posts.filters.onlyReposts'), value: 'true' },
   { label: t('posts.filters.excludeReposts'), value: 'false' },
 ]);
-const notice = ref('');
-const noticeDanger = ref(false);
 const filtersExpanded = ref(false);
 const pendingNewCount = ref(0);
 const posts = ref<XPostContent[]>([]);
@@ -454,10 +450,10 @@ async function loadPage(page: number, options: { silent?: boolean } = {}): Promi
     updateKnownBaseline(result.posts, result.pagination.total);
 
     if (options.silent !== true) {
-      setNotice(t('notice.refreshed', { time: new Date().toLocaleString() }));
+      feedback.success(t('notice.refreshed', { time: new Date().toLocaleString() }));
     }
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
@@ -467,7 +463,7 @@ async function applyFilters(): Promise<void> {
   const errorKey = validateTimeRange(filters.postedFrom, filters.postedTo);
 
   if (errorKey !== null) {
-    setNotice(t('notice.invalidTimeRange'), true);
+    feedback.error(t('notice.invalidTimeRange'));
     return;
   }
 
@@ -562,7 +558,7 @@ async function runAutoRefresh(): Promise<void> {
     pendingNewCount.value = Math.max(pendingNewCount.value, newCount);
     summary.value = result.summary;
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -578,14 +574,14 @@ async function confirmClearPosts(): Promise<void> {
   try {
     const result = await clearPostsHistory();
     await loadPage(1, { silent: true });
-    setNotice(
+    feedback.success(
       t('notice.postsCleared', {
         events: result.deletedEvents,
         posts: result.deletedPosts,
       }),
     );
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
@@ -623,11 +619,6 @@ function stopAutoRefresh(): void {
     window.clearInterval(refreshTimer);
     refreshTimer = null;
   }
-}
-
-function setNotice(message: string, danger = false): void {
-  notice.value = message;
-  noticeDanger.value = danger;
 }
 
 function updateKnownBaseline(nextPosts: XPostContent[], nextTotal: number): void {

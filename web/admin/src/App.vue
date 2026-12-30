@@ -1,6 +1,7 @@
 <template>
-  <RouterView v-if="isBareRoute" />
-  <div v-else class="app-shell">
+  <el-config-provider :locale="elementLocale">
+    <RouterView v-if="isBareRoute" />
+    <div v-else class="app-shell">
     <aside class="sidebar">
       <RouterLink class="brand" to="/" :aria-label="t('brand.ariaLabel')">
         <BrandLogo :alt="t('brand.name')" />
@@ -148,10 +149,13 @@
         <RouterView />
       </div>
     </main>
-  </div>
+    </div>
+  </el-config-provider>
 </template>
 
 <script setup lang="ts">
+import en from 'element-plus/es/locale/lang/en';
+import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -160,10 +164,11 @@ import BrandLogo from './components/BrandLogo.vue';
 import NavIcon from './components/NavIcon.vue';
 import { useI18n, type MessageKey } from './i18n';
 
-const { htmlLanguage, t, toggleLanguage } = useI18n();
+const { htmlLanguage, language, t, toggleLanguage } = useI18n();
 const { currentUser } = useAuth();
 const route = useRoute();
 const router = useRouter();
+const elementLocale = computed(() => (language.value === 'en-US' ? en : zhCn));
 const isDrawerOpen = ref(false);
 const isBareRoute = computed(() => route.path === '/login' || route.path === '/portal');
 const breadcrumbLabel = computed<MessageKey>(

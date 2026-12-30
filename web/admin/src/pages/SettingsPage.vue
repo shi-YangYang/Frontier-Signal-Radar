@@ -8,8 +8,6 @@
       </div>
     </PageHeader>
 
-    <ToastNotice :message="notice" :danger="noticeDanger" />
-
     <div v-if="settings === null" class="panel">
       <div class="empty-panel">{{ t('settings.loading') }}</div>
     </div>
@@ -77,7 +75,7 @@
               :busy="busy"
               :pagination="deliveryTargetPagination"
               @change-page="loadDeliveryTargetPage"
-              @invalid-page="setNotice(t('notice.invalidPage'), true)"
+              @invalid-page="feedback.error(t('notice.invalidPage'))"
             />
           </article>
 
@@ -1164,8 +1162,8 @@ import EmptyState from '../components/EmptyState.vue';
 import PageHeader from '../components/PageHeader.vue';
 import PaginationBar from '../components/PaginationBar.vue';
 import SelectControl from '../components/SelectControl.vue';
-import ToastNotice from '../components/ToastNotice.vue';
 import { signOut, useAuth } from '../auth';
+import { feedback } from '../feedback';
 import { t, type MessageKey } from '../i18n';
 import { DEFAULT_PAGE_SIZE, formatDateTime } from '../utils';
 
@@ -1185,8 +1183,6 @@ const deliveryTargetSummary = ref<DeliveryTargetSummary>({
 });
 const deliveryTargets = ref<DeliveryTarget[]>([]);
 const editingTarget = ref<DeliveryTarget | null>(null);
-const notice = ref('');
-const noticeDanger = ref(false);
 const settings = ref<RuntimeSettingsSummary | null>(null);
 const xSourceSettings = ref<RuntimeXSourceSettings | null>(null);
 const anonymousCheckResult = ref<XSourceAnonymousCheckResult | null>(null);
@@ -1255,8 +1251,7 @@ async function toggleWechatAccountPush(account: WechatAccount): Promise<void> {
   try {
     await updateWechatAccountPush(account.accountId, !account.pushEnabled);
     await loadWechatStatus();
-    notice.value = t('settings.wechat.accountPushSaved');
-    noticeDanger.value = false;
+    feedback.success(t('settings.wechat.accountPushSaved'));
   } catch (error) {
     showSettingsError(error);
   } finally {
@@ -1276,8 +1271,11 @@ async function confirmRemoveWechatAccount(): Promise<void> {
 
   try {
     const deleted = await deleteWechatAccount(account.accountId);
-    notice.value = deleted ? t('settings.wechat.accountDeleted', { account: account.accountId }) : t('portal.bindingGone');
-    noticeDanger.value = false;
+    feedback.success(
+      deleted
+        ? t('settings.wechat.accountDeleted', { account: account.accountId })
+        : t('portal.bindingGone'),
+    );
     await loadWechatStatus();
   } catch (error) {
     showSettingsError(error);
@@ -1292,8 +1290,7 @@ async function startWechatLoginNow(): Promise<void> {
   try {
     await startWechatLogin(wechatStatus.value?.loggedIn === true);
     await loadWechatStatus();
-    notice.value = t('settings.wechat.loginStarted');
-    noticeDanger.value = false;
+    feedback.success(t('settings.wechat.loginStarted'));
   } catch (error) {
     showSettingsError(error);
   } finally {
@@ -1311,8 +1308,7 @@ async function submitWechatCode(): Promise<void> {
   try {
     await submitWechatLoginCode(wechatCodeInput.value.trim());
     wechatCodeInput.value = '';
-    notice.value = t('settings.wechat.codeSubmitted');
-    noticeDanger.value = false;
+    feedback.success(t('settings.wechat.codeSubmitted'));
     await loadWechatStatus();
   } catch (error) {
     showSettingsError(error);
@@ -1328,14 +1324,14 @@ async function sendWechatTest(): Promise<void> {
     const result = await testWechatBridge();
 
     if (result.failed.length > 0) {
-      notice.value = t('settings.wechat.testPartial', {
-        count: result.sent,
-        failed: result.failed.map((entry) => entry.accountId).join('、'),
-      });
-      noticeDanger.value = true;
+      feedback.error(
+        t('settings.wechat.testPartial', {
+          count: result.sent,
+          failed: result.failed.map((entry) => entry.accountId).join('、'),
+        }),
+      );
     } else {
-      notice.value = t('settings.wechat.testSent', { count: result.sent });
-      noticeDanger.value = false;
+      feedback.success(t('settings.wechat.testSent', { count: result.sent }));
     }
   } catch (error) {
     showSettingsError(error);
@@ -1372,8 +1368,7 @@ async function saveDataSettings(): Promise<void> {
   try {
     dataSettings.value = await updateDataSettings(retentionDaysInput.value);
     retentionDaysInput.value = dataSettings.value.retentionDays;
-    notice.value = t('settings.data.saved');
-    noticeDanger.value = false;
+    feedback.success(t('settings.data.saved'));
   } catch (error) {
     showSettingsError(error);
   } finally {
@@ -1389,11 +1384,12 @@ async function runCleanup(): Promise<void> {
     const result = await runRetentionCleanup();
     dataSettings.value = result.settings;
     retentionDaysInput.value = result.settings.retentionDays;
-    notice.value = t('settings.data.cleanupDone', {
-      events: result.deletedEvents,
-      posts: result.deletedPosts,
-    });
-    noticeDanger.value = false;
+    feedback.success(
+      t('settings.data.cleanupDone', {
+        events: result.deletedEvents,
+        posts: result.deletedPosts,
+      }),
+    );
   } catch (error) {
     showSettingsError(error);
   } finally {
@@ -1407,8 +1403,7 @@ async function createBackupNow(): Promise<void> {
   try {
     const result = await createBackup();
     backups.value = result.backups;
-    notice.value = t('settings.data.backupCreated', { name: result.backup.name });
-    noticeDanger.value = false;
+    feedback.success(t('settings.data.backupCreated', { name: result.backup.name }));
   } catch (error) {
     showSettingsError(error);
   } finally {
@@ -1422,8 +1417,7 @@ async function deleteBackupFile(backup: BackupEntry): Promise<void> {
   try {
     await deleteBackup(backup.name);
     backups.value = await listBackups();
-    notice.value = t('settings.data.backupDeleted', { name: backup.name });
-    noticeDanger.value = false;
+    feedback.success(t('settings.data.backupDeleted', { name: backup.name }));
   } catch (error) {
     showSettingsError(error);
   } finally {
@@ -1444,8 +1438,7 @@ function formatBytes(value: number): string {
 }
 
 function showSettingsError(error: unknown): void {
-  notice.value = error instanceof Error ? error.message : String(error);
-  noticeDanger.value = true;
+  feedback.error(error instanceof Error ? error.message : String(error));
 }
 
 const { currentUser } = useAuth();
@@ -1495,8 +1488,7 @@ async function submitDingtalkSettings(): Promise<void> {
     dingtalkForm.appSecret = '';
     dingtalkForm.corpId = dingtalkSettings.value.corpId ?? '';
     dingtalkForm.enabled = dingtalkSettings.value.enabled;
-    notice.value = t('settings.users.saved');
-    noticeDanger.value = false;
+    feedback.success(t('settings.users.saved'));
   } catch (error) {
     showSettingsError(error);
   } finally {
@@ -1514,8 +1506,7 @@ async function loadUsers(): Promise<void> {
 
 async function submitCreateUser(): Promise<void> {
   if (newUserForm.username.trim().length === 0 || newUserForm.password.length === 0) {
-    notice.value = t('settings.users.createIncomplete');
-    noticeDanger.value = true;
+    feedback.error(t('settings.users.createIncomplete'));
 
     return;
   }
@@ -1531,8 +1522,7 @@ async function submitCreateUser(): Promise<void> {
     newUserForm.password = '';
     newUserForm.username = '';
     newUserForm.role = 'user';
-    notice.value = t('settings.users.created');
-    noticeDanger.value = false;
+    feedback.success(t('settings.users.created'));
     await loadUsers();
   } catch (error) {
     showSettingsError(error);
@@ -1567,8 +1557,7 @@ async function submitResetPassword(): Promise<void> {
       return;
     }
 
-    notice.value = t('settings.users.passwordReset');
-    noticeDanger.value = false;
+    feedback.success(t('settings.users.passwordReset'));
   } catch (error) {
     showSettingsError(error);
   } finally {
@@ -1589,8 +1578,7 @@ async function confirmDeleteUser(): Promise<void> {
 
   try {
     await deleteUser(target.id);
-    notice.value = t('settings.users.deleted');
-    noticeDanger.value = false;
+    feedback.success(t('settings.users.deleted'));
     await loadUsers();
   } catch (error) {
     showSettingsError(error);
@@ -1824,10 +1812,10 @@ async function loadSettings(options: { silent?: boolean } = {}): Promise<void> {
     subscriptionRules.value = loadedRules;
 
     if (options.silent !== true) {
-      setNotice(t('settings.notice.refreshSuccess'));
+      feedback.success(t('settings.notice.refreshSuccess'));
     }
   } catch (error) {
-    setNotice(t('settings.notice.refreshFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.refreshFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -1845,10 +1833,10 @@ async function loadDeliveryTargets(page: number, options: { silent?: boolean } =
     applyDeliveryTargets(result);
 
     if (options.silent !== true) {
-      setNotice(t('settings.notice.refreshSuccess'));
+      feedback.success(t('settings.notice.refreshSuccess'));
     }
   } catch (error) {
-    setNotice(t('settings.notice.refreshFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.refreshFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -1858,7 +1846,7 @@ async function savePolling(): Promise<void> {
   const validationError = validatePollingForm();
 
   if (validationError !== null) {
-    setNotice(t('settings.notice.savePollingFailure', { error: validationError }), true);
+    feedback.error(t('settings.notice.savePollingFailure', { error: validationError }));
     return;
   }
 
@@ -1879,9 +1867,9 @@ async function savePolling(): Promise<void> {
       };
     }
 
-    setNotice(t('settings.notice.savePollingSuccess'));
+    feedback.success(t('settings.notice.savePollingSuccess'));
   } catch (error) {
-    setNotice(t('settings.notice.savePollingFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.savePollingFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -1891,7 +1879,7 @@ async function saveXProxy(): Promise<void> {
   const validationError = validateXProxyUrl(xProxyForm.proxyUrl);
 
   if (validationError !== null) {
-    setNotice(t('settings.notice.saveXProxyFailure', { error: validationError }), true);
+    feedback.error(t('settings.notice.saveXProxyFailure', { error: validationError }));
     return;
   }
 
@@ -1903,9 +1891,9 @@ async function saveXProxy(): Promise<void> {
     });
     applyXSourceSettings(xSource);
     xProxyForm.proxyUrl = '';
-    setNotice(t('settings.notice.saveXProxySuccess'));
+    feedback.success(t('settings.notice.saveXProxySuccess'));
   } catch (error) {
-    setNotice(t('settings.notice.saveXProxyFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.saveXProxyFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -1920,9 +1908,9 @@ async function saveRssProxy(): Promise<void> {
     });
     applyRssSettings(settings);
     rssProxyForm.proxyUrl = '';
-    setNotice(t('settings.notice.saveRssProxySuccess'));
+    feedback.success(t('settings.notice.saveRssProxySuccess'));
   } catch (error) {
-    setNotice(t('settings.notice.saveRssProxyFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.saveRssProxyFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -1934,9 +1922,9 @@ async function clearRssProxy(): Promise<void> {
   try {
     const settings = await updateRssSettings({ proxyUrl: '' });
     applyRssSettings(settings);
-    setNotice(t('settings.notice.saveRssProxySuccess'));
+    feedback.success(t('settings.notice.saveRssProxySuccess'));
   } catch (error) {
-    setNotice(t('settings.notice.saveRssProxyFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.saveRssProxyFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -1954,9 +1942,9 @@ async function persistSubscriptionRules(next: SubscriptionRule[]): Promise<void>
 
   try {
     subscriptionRules.value = await updateSubscriptionRules(next);
-    setNotice(t('settings.notice.saveRulesSuccess'));
+    feedback.success(t('settings.notice.saveRulesSuccess'));
   } catch (error) {
-    setNotice(t('settings.notice.saveRulesFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.saveRulesFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -1967,7 +1955,9 @@ async function addSubscriptionRule(): Promise<void> {
   const exclude = parseRuleTerms(ruleForm.exclude);
 
   if (include.length === 0 && exclude.length === 0) {
-    setNotice(t('settings.notice.saveRulesFailure', { error: t('settings.rules.needTerms') }), true);
+    feedback.error(
+      t('settings.notice.saveRulesFailure', { error: t('settings.rules.needTerms') }),
+    );
     return;
   }
 
@@ -2016,9 +2006,9 @@ async function clearXProxy(): Promise<void> {
     const xSource = await updateXBrowserSettings({ proxyUrl: '' });
     applyXSourceSettings(xSource);
     xProxyForm.proxyUrl = '';
-    setNotice(t('settings.notice.clearXProxySuccess'));
+    feedback.success(t('settings.notice.clearXProxySuccess'));
   } catch (error) {
-    setNotice(t('settings.notice.clearXProxyFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.clearXProxyFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -2030,14 +2020,16 @@ async function runAnonymousTest(): Promise<void> {
   try {
     const result = await testXSourceAnonymous(normalizeXDiagnosticUsername());
     anonymousCheckResult.value = result;
-    setNotice(
-      t('settings.notice.anonymousTestComplete', {
-        status: t(anonymousStatusLabelKey(result.status)),
-      }),
-      result.status !== 'available',
-    );
+    const message = t('settings.notice.anonymousTestComplete', {
+      status: t(anonymousStatusLabelKey(result.status)),
+    });
+    if (result.status === 'available') {
+      feedback.success(message);
+    } else {
+      feedback.error(message);
+    }
   } catch (error) {
-    setNotice(t('settings.notice.anonymousTestFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.anonymousTestFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -2049,7 +2041,7 @@ async function createTarget(): Promise<void> {
   });
 
   if (validationError !== null) {
-    setNotice(t('settings.notice.createTargetFailure', { error: validationError }), true);
+    feedback.error(t('settings.notice.createTargetFailure', { error: validationError }));
     return;
   }
 
@@ -2073,9 +2065,11 @@ async function createTarget(): Promise<void> {
     const nextTotal = deliveryTargetSummary.value.total + 1;
     const targetPage = Math.max(1, Math.ceil(nextTotal / deliveryTargetPagination.value.pageSize));
     await loadDeliveryTargets(targetPage, { silent: true });
-    setNotice(t('settings.notice.createTargetSuccess'));
+    feedback.success(t('settings.notice.createTargetSuccess'));
   } catch (error) {
-    setNotice(t('settings.notice.createTargetFailure', { error: toDeliveryTargetErrorMessage(error) }), true);
+    feedback.error(
+      t('settings.notice.createTargetFailure', { error: toDeliveryTargetErrorMessage(error) }),
+    );
   } finally {
     busy.value = false;
   }
@@ -2109,7 +2103,7 @@ async function saveTargetEdit(): Promise<void> {
   });
 
   if (validationError !== null) {
-    setNotice(t('settings.notice.editTargetFailure', { error: validationError }), true);
+    feedback.error(t('settings.notice.editTargetFailure', { error: validationError }));
     return;
   }
 
@@ -2130,9 +2124,11 @@ async function saveTargetEdit(): Promise<void> {
     replaceDeliveryTarget(result.deliveryTarget);
     await loadDeliveryTargets(deliveryTargetPagination.value.page, { silent: true });
     closeEditTarget();
-    setNotice(t('settings.notice.editTargetSuccess'));
+    feedback.success(t('settings.notice.editTargetSuccess'));
   } catch (error) {
-    setNotice(t('settings.notice.editTargetFailure', { error: toDeliveryTargetErrorMessage(error) }), true);
+    feedback.error(
+      t('settings.notice.editTargetFailure', { error: toDeliveryTargetErrorMessage(error) }),
+    );
   } finally {
     busy.value = false;
   }
@@ -2146,17 +2142,16 @@ async function toggleTargetEnabled(target: DeliveryTarget): Promise<void> {
     const result = await updateDeliveryTargetEnabled(target.id, nextEnabled);
     await loadDeliveryTargets(deliveryTargetPagination.value.page, { silent: true });
     replaceDeliveryTarget(result.deliveryTarget);
-    setNotice(
+    feedback.success(
       result.deliveryTarget.enabled
         ? t('settings.notice.enableTargetSuccess')
         : t('settings.notice.disableTargetSuccess'),
     );
   } catch (error) {
-    setNotice(
+    feedback.error(
       t(nextEnabled ? 'settings.notice.enableTargetFailure' : 'settings.notice.disableTargetFailure', {
         error: toErrorMessage(error),
       }),
-      true,
     );
   } finally {
     busy.value = false;
@@ -2179,9 +2174,14 @@ async function confirmDeleteTarget(): Promise<void> {
     const result = await deleteDeliveryTarget(deleteTarget.value.id);
     deleteTarget.value = null;
     await loadDeliveryTargets(deliveryTargetPagination.value.page, { silent: true });
-    setNotice(t('settings.notice.deleteTargetSuccess', { targetName, deadEventsCount: result.deadEventsCount }));
+    feedback.success(
+      t('settings.notice.deleteTargetSuccess', {
+        targetName,
+        deadEventsCount: result.deadEventsCount,
+      }),
+    );
   } catch (error) {
-    setNotice(t('settings.notice.deleteTargetFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.deleteTargetFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -2196,9 +2196,14 @@ async function testTarget(target: DeliveryTarget): Promise<void> {
       ...target,
       webhookPreview: result.webhookPreview,
     });
-    setNotice(t('settings.notice.testTargetSuccess', { targetKey: result.targetKey, providerCode: result.providerCode }));
+    feedback.success(
+      t('settings.notice.testTargetSuccess', {
+        targetKey: result.targetKey,
+        providerCode: result.providerCode,
+      }),
+    );
   } catch (error) {
-    setNotice(t('settings.notice.testTargetFailure', { error: toErrorMessage(error) }), true);
+    feedback.error(t('settings.notice.testTargetFailure', { error: toErrorMessage(error) }));
   } finally {
     busy.value = false;
   }
@@ -2422,11 +2427,6 @@ function anonymousStatusDetailKey(status: XSourceAnonymousCheckStatus): MessageK
   };
 
   return statusKeys[status];
-}
-
-function setNotice(message: string, danger = false): void {
-  notice.value = message;
-  noticeDanger.value = danger;
 }
 
 function toDeliveryTargetErrorMessage(error: unknown): string {

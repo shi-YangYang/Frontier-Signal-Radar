@@ -8,8 +8,6 @@
       </div>
     </PageHeader>
 
-    <ToastNotice :message="notice" :danger="noticeDanger" />
-
     <div class="metric-grid">
       <RouterLink class="metric-card metric-card-link" to="/accounts">
         <span>{{ t('overview.metrics.sources') }}</span>
@@ -142,7 +140,7 @@ import {
 import EmptyState from '../components/EmptyState.vue';
 import PageHeader from '../components/PageHeader.vue';
 import StatusBadge from '../components/StatusBadge.vue';
-import ToastNotice from '../components/ToastNotice.vue';
+import { feedback } from '../feedback';
 import { t } from '../i18n';
 import {
   formatDateTime,
@@ -154,8 +152,6 @@ import {
 
 const busy = ref(false);
 const latestPosts = ref<XPostContent[]>([]);
-const notice = ref('');
-const noticeDanger = ref(false);
 const postsSummary = ref<PostsSummary | null>(null);
 const summary = ref<AdminSummary | null>(null);
 
@@ -190,10 +186,10 @@ async function loadSummary(options: { silent?: boolean } = {}): Promise<void> {
     postsSummary.value = loadedPosts.summary;
 
     if (options.silent !== true) {
-      setNotice(t('notice.refreshed', { time: new Date().toLocaleString() }));
+      feedback.success(t('notice.refreshed', { time: new Date().toLocaleString() }));
     }
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
@@ -219,19 +215,16 @@ async function runAction(action: () => Promise<{ job: string; status: string }>)
     summary.value = loadedSummary;
     latestPosts.value = loadedPosts.posts;
     postsSummary.value = loadedPosts.summary;
-    setNotice(t('notice.actionResult', {
-      job: translateJob(result.job),
-      status: translateStatus(result.status),
-    }));
+    feedback.success(
+      t('notice.actionResult', {
+        job: translateJob(result.job),
+        status: translateStatus(result.status),
+      }),
+    );
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
-}
-
-function setNotice(message: string, danger = false): void {
-  notice.value = message;
-  noticeDanger.value = danger;
 }
 </script>

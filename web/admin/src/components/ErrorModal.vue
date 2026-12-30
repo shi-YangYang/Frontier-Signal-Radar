@@ -1,44 +1,40 @@
 <template>
-  <Teleport to="body">
-    <div v-if="open" class="modal-backdrop" @click.self="emit('close')">
-      <section class="modal wide" role="dialog" aria-modal="true" aria-labelledby="error-modal-title">
-        <header class="modal-header">
-          <h2 id="error-modal-title">{{ t('modal.errorTitle') }}</h2>
-          <button class="icon-button" type="button" :aria-label="t('actions.close')" @click="emit('close')">
-            ×
-          </button>
-        </header>
-        <div class="modal-body">
-          <div v-if="parsedErrors.length === 1 && parsedErrors[0].account === null" class="raw-error">
-            {{ parsedErrors[0].error }}
-          </div>
-          <div v-else class="table-wrap">
-            <table class="compact-table">
-              <thead>
-                <tr>
-                  <th>{{ t('modal.accountColumn') }}</th>
-                  <th>{{ t('modal.errorColumn') }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(item, index) in parsedErrors" :key="index">
-                  <td>{{ item.account ?? '-' }}</td>
-                  <td class="wrap">{{ item.error }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <footer class="modal-footer">
-          <button type="button" @click="emit('close')">{{ t('actions.close') }}</button>
-        </footer>
-      </section>
+  <el-dialog
+    :model-value="open"
+    :title="t('modal.errorTitle')"
+    align-center
+    append-to-body
+    class="error-modal"
+    width="min(760px, calc(100vw - 32px))"
+    @update:model-value="handleVisibleChange"
+  >
+    <div v-if="parsedErrors.length === 1 && parsedErrors[0].account === null" class="raw-error">
+      {{ parsedErrors[0].error }}
     </div>
-  </Teleport>
+    <div v-else class="table-wrap">
+      <table class="compact-table">
+        <thead>
+          <tr>
+            <th>{{ t('modal.accountColumn') }}</th>
+            <th>{{ t('modal.errorColumn') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(item, index) in parsedErrors" :key="index">
+            <td>{{ item.account ?? '-' }}</td>
+            <td class="wrap">{{ item.error }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <template #footer>
+      <el-button @click="emit('close')">{{ t('actions.close') }}</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { computed } from 'vue';
 
 import { t, tBackend } from '../i18n';
 
@@ -85,12 +81,9 @@ function parseErrorSummary(raw: string | null): Array<{ account: null | string; 
   });
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
+function handleVisibleChange(visible: boolean): void {
+  if (!visible) {
     emit('close');
   }
 }
-
-onMounted(() => document.addEventListener('keydown', onKeydown));
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
 </script>

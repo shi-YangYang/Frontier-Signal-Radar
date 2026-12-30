@@ -8,16 +8,16 @@
         totalPages: pagination.totalPages,
       }) }}
     </span>
-    <button type="button" :disabled="busy || pagination.page <= 1" @click="emit('changePage', pagination.page - 1)">
-      {{ t('actions.previousPage') }}
-    </button>
-    <button
-      type="button"
-      :disabled="busy || pagination.totalPages === 0 || pagination.page >= pagination.totalPages"
-      @click="emit('changePage', pagination.page + 1)"
-    >
-      {{ t('actions.nextPage') }}
-    </button>
+    <el-pagination
+      :current-page="pagination.page"
+      :disabled="busy"
+      :page-size="pagination.pageSize"
+      :pager-count="5"
+      :total="pagination.total"
+      background
+      layout="prev, pager, next"
+      @current-change="handleCurrentChange"
+    />
   </div>
 </template>
 
@@ -25,7 +25,7 @@
 import type { AdminPagination } from '../api/admin-api';
 import { t } from '../i18n';
 
-defineProps<{
+const props = defineProps<{
   busy?: boolean;
   pagination: AdminPagination;
 }>();
@@ -34,4 +34,17 @@ const emit = defineEmits<{
   changePage: [page: number];
   invalidPage: [];
 }>();
+
+function handleCurrentChange(page: number): void {
+  if (
+    props.busy ||
+    page < 1 ||
+    page > props.pagination.totalPages ||
+    page === props.pagination.page
+  ) {
+    return;
+  }
+
+  emit('changePage', page);
+}
 </script>

@@ -2,8 +2,6 @@
   <section class="page-fit logs-page">
     <PageHeader :subtitle="t('logs.subtitle')" :title="t('nav.logs')" />
 
-    <ToastNotice :message="notice" :danger="noticeDanger" />
-
     <div class="panel">
       <div class="panel-toolbar logs-toolbar">
         <span class="muted">{{ t('logs.bufferUsage', { capacity, size }) }}</span>
@@ -57,7 +55,7 @@ import EmptyState from '../components/EmptyState.vue';
 import PageHeader from '../components/PageHeader.vue';
 import SelectControl from '../components/SelectControl.vue';
 import StatusBadge from '../components/StatusBadge.vue';
-import ToastNotice from '../components/ToastNotice.vue';
+import { feedback } from '../feedback';
 import { t, tBackend, type MessageKey } from '../i18n';
 import { formatRelativeTime } from '../utils';
 
@@ -69,8 +67,6 @@ const busy = ref(false);
 const capacity = ref(0);
 const entries = ref<LogBufferEntry[]>([]);
 const levelFilter = ref('all');
-const notice = ref('');
-const noticeDanger = ref(false);
 const size = ref(0);
 let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -94,9 +90,9 @@ async function loadLogs(): Promise<void> {
     capacity.value = result.capacity;
     size.value = result.size;
   } catch (error) {
-    notice.value =
-      error instanceof AdminApiRequestError ? error.message : t('logs.loadFailed');
-    noticeDanger.value = true;
+    feedback.error(
+      error instanceof AdminApiRequestError ? error.message : t('logs.loadFailed'),
+    );
   } finally {
     busy.value = false;
   }

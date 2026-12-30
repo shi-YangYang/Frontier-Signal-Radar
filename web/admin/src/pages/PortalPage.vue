@@ -45,7 +45,6 @@
         <h1>{{ t(activeTab === 'wechat' ? 'me.nav.wechat' : 'me.nav.messages') }}</h1>
         <p>{{ t(activeTab === 'wechat' ? 'portal.tagline' : 'me.posts.description') }}</p>
       </header>
-      <ToastNotice :message="notice" :danger="noticeDanger" />
       <p v-if="activeTab === 'wechat' && bindingUnavailable" class="inline-alert" role="status">
         {{ t('wechat.statusUnavailable') }}
       </p>
@@ -522,7 +521,7 @@ import {
 import { signOut, useAuth } from '../auth';
 import BrandLogo from '../components/BrandLogo.vue';
 import ConfirmModal from '../components/ConfirmModal.vue';
-import ToastNotice from '../components/ToastNotice.vue';
+import { feedback } from '../feedback';
 import { tBackend, useI18n, type MessageKey } from '../i18n';
 import { platformBadge, sourceLabel } from '../source-labels';
 import { formatDateTime } from '../utils';
@@ -539,8 +538,6 @@ const bindingLoading = ref(true);
 const busy = ref(false);
 const codeInput = ref('');
 const loginStatus = ref('idle');
-const notice = ref('');
-const noticeDanger = ref(false);
 const posts = ref<UserPostItem[]>([]);
 const postsLoading = ref(false);
 const postsFailed = ref(false);
@@ -817,7 +814,6 @@ function clearSearch(): void {
 
 async function startBind(): Promise<void> {
   beginBindingOperation();
-  notice.value = '';
 
   try {
     const state = await startMyWechatBind();
@@ -882,11 +878,9 @@ async function refreshBindStatus(resetSettings = false): Promise<void> {
     syncBindingState(previousAccount, resetSettings);
 
     if ((next.login.status === 'failed' && loginChanged) || (wasPending && next.login.status === 'idle' && next.accounts.length === 0)) {
-      noticeDanger.value = true;
-      notice.value = tBackend(next.login.message ?? t('portal.bindFailed'));
+      feedback.error(tBackend(next.login.message ?? t('portal.bindFailed')));
     } else if (wasPending && next.accounts.length > 0 && !isPendingLogin(next.login.status) && next.login.status !== 'unavailable') {
-      noticeDanger.value = false;
-      notice.value = t('portal.bindSuccess');
+      feedback.success(t('portal.bindSuccess'));
     }
   } catch {
     if (requestId === bindingRequestId && !disposed) {
@@ -996,8 +990,7 @@ async function toggleSource(sourceId: string): Promise<void> {
 
   if (selectedSourceIds.value.length === 0) {
     sourcesMode.value = 'all';
-    noticeDanger.value = false;
-    notice.value = t('portal.sourcesAllRestored');
+    feedback.success(t('portal.sourcesAllRestored'));
     await saveSources({ sourceIds: [] });
 
     return;
@@ -1057,12 +1050,10 @@ async function confirmUnbind(): Promise<void> {
   }
 
   beginBindingOperation();
-  notice.value = '';
 
   try {
     const deleted = await unbindMyWechatAccount(account.accountId);
-    noticeDanger.value = false;
-    notice.value = t(deleted ? 'portal.unbindSuccess' : 'portal.bindingGone');
+    feedback.success(t(deleted ? 'portal.unbindSuccess' : 'portal.bindingGone'));
     await loadBinding();
   } catch (error) {
     showError(error);
@@ -1144,7 +1135,6 @@ async function handleLogout(): Promise<void> {
 }
 
 function showError(error: unknown): void {
-  noticeDanger.value = true;
-  notice.value = error instanceof Error ? error.message : String(error);
+  feedback.error(error instanceof Error ? error.message : String(error));
 }
 </script>

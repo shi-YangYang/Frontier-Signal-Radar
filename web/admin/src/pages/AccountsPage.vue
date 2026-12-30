@@ -4,8 +4,6 @@
       <button class="primary" type="button" :aria-expanded="newSourceOpen" aria-controls="source-create-panel" @click="newSourceOpen = !newSourceOpen">{{ t(newSourceOpen ? 'actions.cancel' : 'accounts.addSource') }}</button>
     </PageHeader>
 
-    <ToastNotice :message="notice" :danger="noticeDanger" />
-
     <div v-if="newSourceOpen" id="source-create-panel" class="panel source-create-panel">
       <header class="panel-header"><div><h2>{{ t('accounts.addSource') }}</h2><p>{{ t('accounts.sourceEntryHint') }}</p></div></header>
       <form class="panel-toolbar source-add-toolbar" @submit.prevent="addAccount">
@@ -207,7 +205,7 @@
         :busy="busy"
         :pagination="pagination"
         @change-page="loadAccounts"
-        @invalid-page="setNotice(t('notice.invalidPage'), true)"
+        @invalid-page="feedback.error(t('notice.invalidPage'))"
       />
     </div>
 
@@ -418,7 +416,7 @@ import PageHeader from '../components/PageHeader.vue';
 import PaginationBar from '../components/PaginationBar.vue';
 import SelectControl from '../components/SelectControl.vue';
 import StatusBadge from '../components/StatusBadge.vue';
-import ToastNotice from '../components/ToastNotice.vue';
+import { feedback } from '../feedback';
 import { t } from '../i18n';
 import {
   SOURCE_GROUP_LABEL_KEYS,
@@ -478,8 +476,6 @@ const addingAccount = ref(false);
 const busy = ref(false);
 const deleteAllOpen = ref(false);
 const deleteTarget = ref<WatchAccount | null>(null);
-const notice = ref('');
-const noticeDanger = ref(false);
 const pagination = ref<AdminPagination>({
   page: 1,
   pageSize: DEFAULT_PAGE_SIZE,
@@ -613,10 +609,10 @@ async function loadAccounts(page: number, options: { silent?: boolean } = {}): P
     pagination.value = result.pagination;
 
     if (options.silent !== true) {
-      setNotice(t('notice.refreshed', { time: new Date().toLocaleString() }));
+      feedback.success(t('notice.refreshed', { time: new Date().toLocaleString() }));
     }
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
@@ -636,20 +632,19 @@ async function clearQuery(): Promise<void> {
 
 async function addAccount(): Promise<void> {
   addingAccount.value = true;
-  setNotice(t('notice.accountValidating'));
+  feedback.success(t('notice.accountValidating'));
 
   try {
     const input = await toCreateInput();
     await createWatchAccount(input);
     resetSourceForm();
     await loadAccounts(1, { silent: true });
-    setNotice(t('notice.accountCreated'));
+    feedback.success(t('notice.accountCreated'));
   } catch (error) {
-    setNotice(
+    feedback.error(
       t('notice.accountCreateFailed', {
         error: toAccountCreateErrorMessage(error),
       }),
-      true,
     );
   } finally {
     addingAccount.value = false;
@@ -962,15 +957,14 @@ async function savePack(): Promise<void> {
       await updateSourcePack(packEditingId.value, input);
     }
 
-    setNotice(t('notice.sourcePackSaved'));
+    feedback.success(t('notice.sourcePackSaved'));
     closePackEditor();
     await loadSourcePacks();
   } catch (error) {
-    setNotice(
+    feedback.error(
       t('notice.sourcePackFailed', {
         error: error instanceof Error ? error.message : String(error),
       }),
-      true,
     );
   } finally {
     packBusy.value = false;
@@ -982,14 +976,13 @@ async function togglePackEnabled(pack: SourcePackView): Promise<void> {
 
   try {
     await updateSourcePack(pack.id, { enabled: !pack.enabled });
-    setNotice(t(pack.enabled ? 'notice.sourcePackDisabled' : 'notice.sourcePackEnabled'));
+    feedback.success(t(pack.enabled ? 'notice.sourcePackDisabled' : 'notice.sourcePackEnabled'));
     await loadSourcePacks();
   } catch (error) {
-    setNotice(
+    feedback.error(
       t('notice.sourcePackFailed', {
         error: error instanceof Error ? error.message : String(error),
       }),
-      true,
     );
   } finally {
     packBusy.value = false;
@@ -1009,14 +1002,13 @@ async function confirmPackDelete(): Promise<void> {
 
   try {
     const result = await deleteSourcePack(pack.id);
-    setNotice(t('notice.sourcePackDeleted', { count: result.affectedUsers }));
+    feedback.success(t('notice.sourcePackDeleted', { count: result.affectedUsers }));
     await loadSourcePacks();
   } catch (error) {
-    setNotice(
+    feedback.error(
       t('notice.sourcePackFailed', {
         error: error instanceof Error ? error.message : String(error),
       }),
-      true,
     );
   } finally {
     packBusy.value = false;
@@ -1038,22 +1030,17 @@ async function confirmDelete(): Promise<void> {
     const result = await deleteWatchAccount(deleteTarget.value.id);
     deleteTarget.value = null;
     await loadAccountsAfterDelete();
-    setNotice(
+    feedback.success(
       t('notice.accountDeleted', {
         events: result.deletedEvents,
         posts: result.deletedPosts,
       }),
     );
   } catch (error) {
-    setNotice(error instanceof Error ? error.message : String(error), true);
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }
-}
-
-function setNotice(message: string, danger = false): void {
-  notice.value = message;
-  noticeDanger.value = danger;
 }
 
 function toAccountCreateErrorMessage(error: unknown): string {
@@ -1218,16 +1205,16 @@ async function confirmDeleteAll(): Promise<void> {
   try {
     const result = await deleteAllWatchAccounts();
 
-    notice.value = t('accounts.deleteAllDone', {
-      accounts: result.deletedAccounts,
-      events: result.deletedEvents,
-      posts: result.deletedPosts,
-    });
-    noticeDanger.value = false;
+    feedback.success(
+      t('accounts.deleteAllDone', {
+        accounts: result.deletedAccounts,
+        events: result.deletedEvents,
+        posts: result.deletedPosts,
+      }),
+    );
     await loadAccounts(1, { silent: true });
   } catch (error) {
-    notice.value = error instanceof Error ? error.message : String(error);
-    noticeDanger.value = true;
+    feedback.error(error instanceof Error ? error.message : String(error));
   } finally {
     busy.value = false;
   }

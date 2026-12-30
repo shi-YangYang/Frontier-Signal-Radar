@@ -1,36 +1,13 @@
-/* Shared brand tokens follow the route on body for teleported UI.
-   Workspace layouts below remain limited to the administrator theme. */
+/* Workspace base typography; shared tokens live in theme.css. */
 body.admin-theme,
 body.public-theme {
-  --accent: #0f766e;
-  --accent-strong: #115e59;
-  --accent-soft: #e9f5f2;
-  --accent-border: #a4cec5;
-  --bg: #f4f7f8;
-  --panel: #fff;
-  --border: #dfe7ea;
-  --border-strong: #81939d;
-  --text: #172b36;
-  --text-secondary: #465c69;
-  --muted: #5b6e79;
-  --good: #166534;
-  --danger: #b42318;
-  --warn: #92400e;
-  --nav-bg: #142b36;
-  --nav-hover: #203c47;
-  --nav-active: #234b50;
-  --nav-text: #d5e0e5;
-  --nav-muted: #a7bac3;
-  --shadow: 0 4px 16px #142b360c;
-  --shadow-lg: 0 12px 36px #142b3626;
-  --scrollbar-thumb-hover: #0f766e80;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
 }
 
 /* Foundations: readable controls, semantic feedback, visible keyboard focus. */
 .admin-theme button,
-.admin-theme input:not([type="checkbox"]),
+.admin-theme input:not([type="checkbox"]):not(.el-select__input),
 .admin-theme select,
 .admin-theme .select-trigger,
 .admin-theme .button-link {
@@ -38,16 +15,16 @@ body.public-theme {
   font-size: 14px;
   border-radius: 8px;
 }
-.admin-theme input:not([type="checkbox"]),
+.admin-theme input:not([type="checkbox"]):not(.el-select__input),
 .admin-theme select,
 .admin-theme .select-trigger { border-color: var(--border-strong); }
 .admin-theme input::placeholder { color: var(--muted); }
 .admin-theme button:disabled { cursor: not-allowed; opacity: .5; }
-.admin-theme button:hover:not(:disabled),
+.admin-theme button:not(.el-button):not(.el-dialog__headerbtn):not(.btn-prev):not(.btn-next):hover:not(:disabled),
 .admin-theme .button-link:hover { background: #f0f5f5; }
 .admin-theme button.primary:hover:not(:disabled) { background: var(--accent-strong); }
 .admin-theme button.danger:hover:not(:disabled) { background: var(--danger); }
-.admin-theme :is(button, input, select, a, summary, [tabindex]):focus-visible {
+.admin-theme :is(button, input:not(.el-select__input), select, a, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
   box-shadow: none;
@@ -56,16 +33,35 @@ body.public-theme {
    （outline-offset 会在绿色轮廓与输入框自身边框之间留出空隙）。
    用 :is(:focus, :focus-visible) 抬高一级优先级，压过含 [tabindex]
    的通用 :focus-visible 规则。 */
-.admin-theme :is(input, select, .select-trigger):is(:focus, :focus-visible),
-.admin-theme .select-trigger[aria-expanded="true"] {
+.admin-theme :is(input:not(.el-select__input), select):is(:focus, :focus-visible) {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+.admin-theme .select-control .el-select__wrapper {
+  min-height: 36px;
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+  font-size: var(--font-size-base);
+}
+.admin-theme .select-control .el-select__wrapper.is-hovering:not(.is-focused) {
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+}
+.admin-theme .select-control .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px var(--accent-soft);
+}
+.admin-theme .select-control .el-select__input {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+  font-size: inherit;
+}
 .admin-theme .select-option.focused { background: var(--accent-soft); color: var(--accent-strong); }
 .admin-theme .select-menu { border-radius: 10px; box-shadow: var(--shadow-lg); z-index: 120; }
 .admin-theme code { font-size: 12px; background: #f0f4f5; color: var(--text-secondary); }
-.admin-theme .status-badge { font-size: 12px; min-height: 24px; padding: 1px 8px; }
+.admin-theme .status-badge:not(.el-tag) { font-size: 12px; min-height: 24px; padding: 1px 8px; }
 .admin-theme .status-badge.neutral { background: #f0f4f5; color: var(--text-secondary); }
 .admin-theme .text-button,
 .admin-theme .link-danger { min-height: 32px; font-size: 13px; }
@@ -205,7 +201,6 @@ body.public-theme {
 .admin-theme .pack-name-row { align-items: center; display: flex; gap: 8px; min-width: 0; }
 .admin-theme .pack-name-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admin-theme .pack-description { margin: 3px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.admin-theme .pack-detail-modal { width: min(640px, 100%); }
 .admin-theme .pack-detail-body { display: grid; gap: 14px; }
 .admin-theme .pack-detail-field { display: grid; font-size: 13px; gap: 4px; }
 .admin-theme .pack-detail-label { color: var(--muted); font-size: 12px; }
@@ -320,7 +315,7 @@ body.public-theme {
 .admin-theme .logs-table-wrap { display: flex; max-height: 60dvh; overflow: hidden; }
 .admin-theme .logs-scroll { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .admin-theme .logs-table th { position: static; }
-.admin-theme .logs-toolbar .select-control { min-width: 140px; }
+.admin-theme .logs-toolbar .select-control { width: auto; min-width: 140px; }
 .admin-theme .logs-toolbar .spacer { flex: 1; }
 .admin-theme .logs-table { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; width: 100%; }
 .admin-theme .logs-table thead { flex: 0 0 auto; }
