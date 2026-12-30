@@ -56,14 +56,14 @@ docker compose -f infra/docker-compose.yml exec api \
 
 成功标志：`postgres`、`redis`、`api`、`worker`、`beat`、`web`、`nginx` 均运行中，带健康检查的服务为 `healthy`；打开 <http://localhost:8080> 显示登录页；`curl -fsS http://localhost:8080/health` 返回 API 健康响应。API 容器启动时自动执行 `alembic upgrade head`，Compose 方式无需手动迁移。
 
-**演示数据（显式开启，禁止用于生产）**：默认 `FSR_DEMO_DATA=0`。如需查看虚构的白桦云/云舟情景：
+**演示数据（显式开启，禁止用于生产）**：默认关闭。可通过 `FSR_DEMO_DATA=1` 或运行中心的 `features.demoData` 数据库策略启用；数据库策略在下次启动/种子时生效。如需查看虚构的白桦云/云舟情景：
 
 ```bash
 docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
   python scripts/seed_demo.py
 ```
 
-仅在 `FSR_DEMO_DATA=1` 时，才会创建 7 个虚构演示账号：`admin`、`auditor`、`employee`、`analyst`、`reviewer`、`lead`、`eng` @ `frontier.local`，统一口令 `demo1234!`。角色、情景与演示路径见 [docs/demo.md](docs/demo.md)。生产环境保持 `FSR_DEMO_DATA=0`，不要执行种子脚本。
+启用演示数据后，才会创建 7 个虚构演示账号：`admin`、`auditor`、`employee`、`analyst`、`reviewer`、`lead`、`eng` @ `frontier.local`，统一口令 `demo1234!`。角色、情景与演示路径见 [docs/demo.md](docs/demo.md)。生产环境保持演示数据关闭，不要执行种子脚本。
 
 ## 本地开发
 
@@ -77,7 +77,7 @@ npm ci --prefix apps/web
 npm --prefix apps/web run dev                                       # http://127.0.0.1:3000
 ```
 
-- 本地默认使用 SQLite（`./data/fsr.sqlite3`）、离线规则分析、无外网抓取、无外部渠道。用 `.venv/bin/python scripts/create_admin.py --email admin@frontier.local` 创建管理员；仅在 `FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py` 时写入演示数据。
+- 本地默认使用 SQLite（`./data/fsr.sqlite3`）、离线规则分析、无外网抓取、无外部渠道。用 `.venv/bin/python scripts/create_admin.py --email admin@frontier.local` 创建管理员；用 `FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py` 或运行中心的 `features.demoData` 策略启用演示数据。
 - 也可用 `bash scripts/dev-up.sh` 同时启动 API 与 Web。
 - 本地支持 Python 3.9+；容器镜像使用 Python 3.11。若本机 Python 链接 LibreSSL 缺少 `hashlib.scrypt`，后端会回退到 PBKDF2-SHA256。
 
@@ -116,7 +116,7 @@ docker compose -f infra/docker-compose.yml --env-file infra/.env.example config 
 bash scripts/verify.sh        # 依次运行 API 测试、前端 typecheck/build、worker/shell 语法与 Compose 配置
 ```
 
-AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地已通过 API pytest（66 项）、前端 typecheck/build、空库 Alembic 升级与 `bash scripts/verify.sh`；逐项测试映射与独立验收仍在进行，因此本 README 不声称所有验收已通过，实际证据与逐项状态以该文件为准。**企业集成需环境联调**——OIDC/LDAP、真实模型网关与外部通知渠道需要目标环境；完整 Compose 栈、PostgreSQL/Redis 联调、备份恢复演练与容量验证也需要真实环境。目前这些部分只在本地执行过 `docker compose config`、基于 SQLite 的 worker 逻辑冒烟、API 测试套件与前端构建。
+AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地已通过 API pytest（71 项）、前端 typecheck/build、空库 Alembic 升级与 `bash scripts/verify.sh`；逐项测试映射与独立验收仍在进行，因此本 README 不声称所有验收已通过，实际证据与逐项状态以该文件为准。**企业集成需环境联调**——OIDC/LDAP、真实模型网关与外部通知渠道需要目标环境；完整 Compose 栈、PostgreSQL/Redis 联调、备份恢复演练与容量验证也需要真实环境。目前这些部分只在本地执行过 `docker compose config`、基于 SQLite 的 worker 逻辑冒烟、API 测试套件与前端构建。
 
 ## 项目结构
 

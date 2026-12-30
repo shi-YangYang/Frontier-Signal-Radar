@@ -17,7 +17,9 @@ class Base(DeclarativeBase):
 
 def _connect_args(url: str) -> dict:
     if url.startswith("sqlite"):
-        return {"check_same_thread": False}
+        # Concurrent idempotency requests serialize on SQLite's write lock; wait for it
+        # instead of failing immediately with "database is locked".
+        return {"check_same_thread": False, "timeout": 30}
     return {}
 
 

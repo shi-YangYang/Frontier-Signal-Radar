@@ -272,11 +272,15 @@ def run_idempotent(
     body: Any,
     handler: Callable[[], Tuple[Any, int]],
 ) -> Tuple[Any, int]:
+    from .idempotency import compose_operation, policy_token
     from .models import IdempotencyKey
 
     key = request.headers.get("Idempotency-Key")
     if not key:
         return handler()
+    owner = db.get(User, user_id)
+    token = policy_token(db, owner) if owner is not None else "pv1"
+    operation = compose_operation(operation, token)
     digest = hash_body(body)
     now = utcnow()
     existing = db.scalar(
@@ -293,7 +297,8 @@ def run_idempotent(
         if expires > now:
             if existing.body_hash != digest:
                 raise ApiError(409, "IDEMPOTENCY_KEY_REUSED", "幂等键已用于不同请求。")
-            return existing.response, existing.response_code
+            if int(existing.response_code or 0) > 0:
+                return existing.response, existing.response_code
     payload, status_code = handler()
     record = existing or IdempotencyKey(
         user_id=user_id,

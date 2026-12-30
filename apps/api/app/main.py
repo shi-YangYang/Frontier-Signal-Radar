@@ -1,24 +1,33 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import timedelta
 from typing import Any, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import select, text
+from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import db as db_module
 from .config import get_settings
-from .models import IdempotencyKey
+from .idempotency import (
+    POLL_SECONDS,
+    WAIT_SECONDS,
+    complete_idempotency,
+    inspect_idempotency,
+    policy_token,
+    release_idempotency,
+    request_operation,
+    reserve_idempotency,
+)
 from .security import (
     ApiError,
     CSRF_COOKIE,
@@ -50,13 +59,6 @@ def _request_has_csrf_exemption(request: Request) -> bool:
 
 _IDEMPOTENT_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _IDEMPOTENCY_MAX_RESPONSE_BYTES = 1_000_000
-
-
-def _idempotency_operation(method: str, path: str) -> str:
-    raw = f"{method}:{path}"
-    if len(f"http:{raw}") <= 80:
-        return f"http:{raw}"
-    return f"http:{method}:{hashlib.sha256(path.encode('utf-8')).hexdigest()[:40]}"
 
 
 def _request_body_hash(raw: bytes) -> str:
@@ -93,85 +95,67 @@ async def _idempotency_candidate(request: Request, prefix: str) -> Optional[dict
             return None
         _, user = found
         user_id = user.id
+        token = policy_token(db, user)
     finally:
         db.close()
     raw_body = await request.body()
     return {
         "user_id": user_id,
         "key": key,
-        "operation": _idempotency_operation(request.method, path),
+        "operation": request_operation(request.method, path, token),
         "body_hash": _request_body_hash(raw_body),
     }
 
 
-def _idempotency_state(candidate: dict) -> dict:
-    db = db_module.SessionLocal()
-    try:
-        existing = db.scalar(
-            select(IdempotencyKey).where(
-                IdempotencyKey.user_id == candidate["user_id"],
-                IdempotencyKey.operation == candidate["operation"],
-                IdempotencyKey.key == candidate["key"],
-            )
+async def _acquire_idempotency(candidate: dict) -> dict:
+    """Reserve the key or wait briefly for the request that owns it to finish."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    attempts = 0
+    while True:
+        outcome = reserve_idempotency(
+            candidate["user_id"], candidate["operation"], candidate["key"], candidate["body_hash"]
         )
-        if existing is None:
-            return {}
-        expires = existing.expires_at
-        now = db_module.utcnow()
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=now.tzinfo)
-        if expires <= now:
-            return {}
-        if existing.body_hash != candidate["body_hash"]:
-            return {"conflict": True}
-        return {"replay": (existing.response_code, existing.response)}
-    finally:
-        db.close()
+        if outcome["state"] != "pending":
+            return outcome
+        while time.monotonic() < deadline:
+            await asyncio.sleep(POLL_SECONDS)
+            check = inspect_idempotency(
+                candidate["user_id"], candidate["operation"], candidate["key"], candidate["body_hash"]
+            )
+            if check["state"] in ("replay", "conflict"):
+                return check
+            if check["state"] == "pending":
+                continue
+            break
+        if time.monotonic() >= deadline:
+            return {"state": "in_progress"}
+        attempts += 1
+        if attempts >= 6:
+            return {"state": "in_progress"}
 
 
-def _store_idempotent_response(candidate: dict, status_code: int, payload: Any) -> None:
-    db = db_module.SessionLocal()
+def _release_candidate(candidate: dict) -> None:
     try:
-        now = db_module.utcnow()
-        existing = db.scalar(
-            select(IdempotencyKey).where(
-                IdempotencyKey.user_id == candidate["user_id"],
-                IdempotencyKey.operation == candidate["operation"],
-                IdempotencyKey.key == candidate["key"],
-            )
+        release_idempotency(
+            candidate["user_id"], candidate["operation"], candidate["key"], candidate["body_hash"]
         )
-        if existing is None:
-            existing = IdempotencyKey(
-                user_id=candidate["user_id"],
-                operation=candidate["operation"],
-                key=candidate["key"],
-                body_hash=candidate["body_hash"],
-                response_code=status_code,
-                response=payload,
-                expires_at=now + timedelta(hours=24),
-            )
-            db.add(existing)
-        else:
-            existing.body_hash = candidate["body_hash"]
-            existing.response_code = status_code
-            existing.response = payload
-            existing.expires_at = now + timedelta(hours=24)
-        db.commit()
     except Exception:
-        db.rollback()
-        logger.exception("Failed to persist idempotency response")
-    finally:
-        db.close()
+        logger.exception("Failed to release idempotency placeholder")
 
 
-async def _cache_idempotent_response(response, candidate: dict):
+async def _finalize_idempotent_response(response, candidate: dict):
     status_code = response.status_code
+    if not (200 <= status_code < 300):
+        _release_candidate(candidate)
+        return response
     media_type = (response.headers.get("content-type", "").split(";", 1)[0]).strip().lower()
-    if not (200 <= status_code < 300) or media_type != "application/json":
+    if media_type != "application/json":
+        _release_candidate(candidate)
         return response
     content_length = response.headers.get("content-length")
     try:
         if content_length and int(content_length) > _IDEMPOTENCY_MAX_RESPONSE_BYTES:
+            _release_candidate(candidate)
             return response
     except ValueError:
         pass
@@ -192,12 +176,26 @@ async def _cache_idempotent_response(response, candidate: dict):
         background=getattr(response, "background", None),
     )
     if len(body) > _IDEMPOTENCY_MAX_RESPONSE_BYTES or not body:
+        _release_candidate(candidate)
         return rebuilt
     try:
         payload = json.loads(body.decode("utf-8"))
     except Exception:
+        _release_candidate(candidate)
         return rebuilt
-    _store_idempotent_response(candidate, status_code, payload)
+    try:
+        stored = complete_idempotency(
+            candidate["user_id"],
+            candidate["operation"],
+            candidate["key"],
+            candidate["body_hash"],
+            status_code,
+            payload,
+        )
+        if not stored:
+            logger.warning("Idempotency placeholder was no longer pending when completing response")
+    except Exception:
+        logger.exception("Failed to persist idempotency response")
     return rebuilt
 
 
@@ -262,7 +260,6 @@ def create_app() -> FastAPI:
         candidate = None
         try:
             candidate = await _idempotency_candidate(request, prefix)
-            state = _idempotency_state(candidate) if candidate else {}
         except Exception:
             logger.exception("Idempotency precheck failed traceId=%s", trace_id)
             response = _error_response(
@@ -273,24 +270,50 @@ def create_app() -> FastAPI:
                 retryable=True,
             )
         else:
-            if state.get("conflict"):
-                response = _error_response(
-                    409,
-                    "IDEMPOTENCY_KEY_REUSED",
-                    "幂等键已用于不同请求。",
-                    request,
-                )
-            elif state.get("replay") is not None:
-                replay_code, replay_payload = state["replay"]
-                response = JSONResponse(status_code=replay_code, content=replay_payload)
-                response.headers["Idempotency-Replayed"] = "true"
-            else:
+            if candidate is None:
                 response = await call_next(request)
-                if candidate is not None:
-                    try:
-                        response = await _cache_idempotent_response(response, candidate)
-                    except Exception:
-                        logger.exception("Failed to cache idempotent response traceId=%s", trace_id)
+            else:
+                try:
+                    outcome = await _acquire_idempotency(candidate)
+                except Exception:
+                    logger.exception("Idempotency reservation failed traceId=%s", trace_id)
+                    response = _error_response(
+                        500,
+                        "IDEMPOTENCY_UNAVAILABLE",
+                        "幂等校验暂时不可用，请稍后重试。",
+                        request,
+                        retryable=True,
+                    )
+                else:
+                    state = outcome["state"]
+                    if state == "reserved":
+                        try:
+                            response = await call_next(request)
+                        except Exception:
+                            _release_candidate(candidate)
+                            raise
+                        response = await _finalize_idempotent_response(response, candidate)
+                    elif state == "replay":
+                        response = JSONResponse(
+                            status_code=int(outcome["status_code"]), content=outcome["payload"]
+                        )
+                        response.headers["Idempotency-Replayed"] = "true"
+                    elif state == "conflict":
+                        response = _error_response(
+                            409,
+                            "IDEMPOTENCY_KEY_REUSED",
+                            "幂等键已用于不同请求。",
+                            request,
+                        )
+                    else:
+                        response = _error_response(
+                            409,
+                            "IDEMPOTENCY_REQUEST_IN_PROGRESS",
+                            "相同幂等键的请求仍在处理中，请稍后重试。",
+                            request,
+                            retryable=True,
+                        )
+                        response.headers["Retry-After"] = "1"
         response.headers["X-Trace-Id"] = trace_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"

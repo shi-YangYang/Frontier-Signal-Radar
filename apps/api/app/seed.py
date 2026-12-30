@@ -54,7 +54,7 @@ from .models import (
     Watch,
     Reading,
 )
-from .security import hash_password
+from .security import hash_password, verify_password
 from .services import scoring
 from .services.search import tokenize
 
@@ -96,9 +96,13 @@ def ensure_default_company(db: DBSession) -> Scope:
     return scope
 
 
-def ensure_default_admin(db: DBSession, password: Optional[str] = None) -> Optional[User]:
+def ensure_default_admin(
+    db: DBSession,
+    password: Optional[str] = None,
+    email: Optional[str] = None,
+) -> Optional[User]:
     settings = get_settings()
-    email = (settings.admin_email or "admin@frontier.local").strip().lower()
+    email = (email or settings.admin_email or "admin@frontier.local").strip().lower()
     candidate = password if isinstance(password, str) and password.strip() else settings.admin_password
     raw_password = candidate if isinstance(candidate, str) and candidate.strip() else None
     if raw_password is None:
@@ -106,12 +110,20 @@ def ensure_default_admin(db: DBSession, password: Optional[str] = None) -> Optio
         return None
     existing = db.scalar(select(User).where(User.email == email))
     if existing is not None:
+        changed = False
+        if not verify_password(raw_password, existing.password_hash):
+            existing.password_hash = _password_hash(raw_password)
+            changed = True
         existing_roles = list(existing.roles or [])
         if "admin" not in existing_roles:
             existing_roles.append("admin")
             existing.roles = existing_roles
+            changed = True
         if existing.status != "active":
             existing.status = "active"
+            changed = True
+        if changed:
+            existing.policy_version = int(existing.policy_version or 1) + 1
         return existing
     company = ensure_default_company(db)
     user = User(
@@ -944,7 +956,14 @@ def seed_demo(db: DBSession) -> dict:
     }
 
 
-def run_seed(db: Optional[DBSession] = None) -> dict:
+def run_seed(
+    db: Optional[DBSession] = None,
+    *,
+    allow_default_admin: Optional[bool] = None,
+    admin_password: Optional[str] = None,
+    admin_email: Optional[str] = None,
+    demo_data: Optional[bool] = None,
+) -> dict:
     """CLI / startup seed entry point.
 
     Creates the default company; creates the default admin only when explicitly allowed by
@@ -954,6 +973,9 @@ def run_seed(db: Optional[DBSession] = None) -> dict:
     from .db import SessionLocal
 
     settings = get_settings()
+    allow_admin = settings.allow_default_admin if allow_default_admin is None else bool(allow_default_admin)
+    password = settings.admin_password if admin_password is None else admin_password
+    email = settings.admin_email if admin_email is None else admin_email
     own_session = db is None
     session = db or SessionLocal()
     try:
@@ -961,17 +983,17 @@ def run_seed(db: Optional[DBSession] = None) -> dict:
         summary: dict = {"companyId": company.id, "demoSeeded": False, "adminCreated": False}
         from .services.runtime_policy import demo_data_enabled
 
-        if demo_data_enabled(session):
+        demo_on = demo_data_enabled(session) if demo_data is None else bool(demo_data)
+        if demo_on:
             seed_demo(session)
             summary["demoSeeded"] = True
-        else:
-            admin = None
-            if settings.allow_default_admin or settings.admin_password:
-                admin = ensure_default_admin(session, settings.admin_password)
-            session.commit()
-            if admin is not None:
-                summary["adminCreated"] = True
-                summary["adminEmail"] = admin.email
+        admin = None
+        if allow_admin or password:
+            admin = ensure_default_admin(session, password, email)
+        session.commit()
+        if admin is not None:
+            summary["adminCreated"] = True
+            summary["adminEmail"] = admin.email
         return summary
     finally:
         if own_session:

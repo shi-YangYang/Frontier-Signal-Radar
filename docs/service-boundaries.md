@@ -91,7 +91,7 @@ scripts/                   初始化、演示数据、验证脚本
 
 - 响应读取返回 `{data, meta:{traceId, asOf, nextCursor}}`；创建返回 201；异步 202 + jobId；游标绑定查询/权限版本/排序值/ID，过期 410；`expectedVersion` 冲突 409；401/403/404/422/429/503 语义按任务书 4.4。
 - 错误体 `{error:{code,message,fieldErrors,traceId,retryable, ...}}`，禁止堆栈与密钥。
-- 写操作及状态转换支持 `Idempotency-Key`（用户+操作+键唯一，至少 24 小时，同键异体 409）；同时兼容前端显式 `expectedVersion` 并发控制。全局幂等中间件覆盖 `/api/v1` 下 POST/PUT/PATCH/DELETE（`/auth/login` 除外）：从 Cookie/Bearer 解析有效会话用户，按 `(user_id, method:path, key)` 查询；命中未过期且请求体哈希相同直接重放缓存状态码/JSON，不同返回 409 `IDEMPOTENCY_KEY_REUSED`；仅保存 2xx JSON 响应（24h），异常、非 2xx、文件下载与大响应不缓存；CSRF 校验先于重放，中间件故障只返回通用错误不泄漏堆栈。接口内 `idempotent()` 使用独立 operation 命名空间，二者不冲突。
+- 写操作及状态转换支持 `Idempotency-Key`（用户+策略空间+操作+键唯一，至少 24 小时，同键异体 409）；同时兼容前端显式 `expectedVersion` 并发控制。全局幂等中间件覆盖 `/api/v1` 下 POST/PUT/PATCH/DELETE（`/auth/login` 除外）：从 Cookie/Bearer 解析有效会话用户，operation 命名空间包含当前 `policy_version` 与角色/成员/授权/ACL 摘要，成员或角色变更、停用、授权变化后不再命中旧缓存；按 `(user_id, operation, key)` 在进入业务 handler 前用唯一约束原子插入 `response_code=0` 占位（24h），并发同键请求只有一个执行，其余短轮询回填结果或返回 409 `IDEMPOTENCY_REQUEST_IN_PROGRESS`（`retryable=true`）；超过 60s 的陈旧占位可由后续请求接管。命中未过期且请求体哈希相同且已完成时重放缓存状态码/JSON，不同返回 409 `IDEMPOTENCY_KEY_REUSED`；仅回填 2xx JSON 响应（24h），异常、4xx/5xx、文件下载与大响应释放占位且不缓存；CSRF 校验先于幂等处理，中间件故障只返回通用错误不泄漏堆栈。接口内 `idempotent()` 使用独立 operation 命名空间并同样拼接策略空间，二者不冲突。SQLite 连接设置等待超时并对 `database is locked` 做有限重试，保证并发独占不产生 500。
 - Job 账本在数据库：租约超时重领，generation 防旧任务回写；Redis 异常时数据库待处理任务保留，恢复后补发；定时计划按 `(schedule_id, local_date, window)` 防重。
 
 ## 5. 外部依赖与配置边界

@@ -364,6 +364,10 @@ def ask_answer(
     if not isinstance(evidence_ids, list):
         raise validation_error("evidenceIds", "evidenceIds 必须是数组。", "type_error")
     thread_id = pick(data, "threadId", "thread_id")
+    if thread_id:
+        thread_row = db.get(Thread, str(thread_id))
+        if thread_row is None or thread_row.user_id != user.id or thread_row.deleted_at is not None:
+            raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     budget = ai.budget_status(db)
     if budget.get("paused"):
         raise ApiError(

@@ -245,6 +245,45 @@ def put_scope_member(
     return idempotent(db, user, request, f"scope.member.put:{scope_id}:{user_id}", data, handler)
 
 
+@router.delete("/scopes/{scope_id}/members/{user_id}")
+def remove_scope_member(
+    scope_id: str,
+    user_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    scope = found_or_404(db.get(Scope, scope_id))
+    is_admin = "admin" in (user.roles or [])
+    if not (is_admin or has_scope_lead_role(db, user, scope_id)):
+        raise ApiError(403, "FORBIDDEN", "需要团队负责人或管理员权限。")
+    if not is_admin and scope.kind == "company":
+        raise ApiError(403, "FORBIDDEN", "公司范围成员只能由管理员调整。")
+    target = found_or_404(db.get(User, user_id))
+
+    def handler():
+        links = db.scalars(select(Membership).where(Membership.user_id == target.id, Membership.scope_id == scope_id)).all()
+        old_roles = [link.role for link in links]
+        for link in links:
+            db.delete(link)
+        if links:
+            target.policy_version = int(target.policy_version or 1) + 1
+        db.flush()
+        audit_event(
+            db, request, user, "scope.member.remove", "membership", f"{scope_id}:{target.id}",
+            scope_id=scope_id, diff={"userId": target.id, "scopeId": scope_id, "removedRoles": old_roles, "policyVersion": target.policy_version},
+        )
+        db.commit()
+        return wrap({
+            "scopeId": scope_id,
+            "userId": target.id,
+            "removed": len(old_roles),
+            "policyVersion": target.policy_version,
+        }, request), 200
+
+    return idempotent(db, user, request, f"scope.member.remove:{scope_id}:{user_id}", {}, handler)
+
+
 @router.post("/users")
 def create_user(
     request: Request,

@@ -89,7 +89,7 @@ SQLite 读回时间为 naive，worker 统一以 `_aware()` 按 UTC 处理；所�
 - 采集与外部请求经 `collect.guard_outbound_url`：仅 http/https、主机白名单、DNS 解析后拒绝私网/环回/链路本地/元数据地址、禁止自动重定向、响应体上限与超时。
 - 不把模型/Webhook 密钥写入仓库或前端；环境模板仅占位。审计只存脱敏差异（`audit.sanitize`），worker 审计只写计数/状态。
 - 导出与报告发布由 API 鉴权、审批与版本控制；链接每次打开重新鉴权。
-- 生产部署前置：替换 `FSR_SECRET_KEY`、数据库口令、首个管理员口令；HTTPS 由网关终结；`FSR_DEMO_DATA=0`、`FSR_ALLOW_DEFAULT_ADMIN=0`。本地账号会话 Cookie 在 `FSR_ENV=production` 时带 `Secure` 标志（非生产环境为 false 以便本地 HTTP 调试），生产必须同时启用 HTTPS。
+- 生产部署前置：替换 `FSR_SECRET_KEY`、数据库口令、首个管理员口令；HTTPS 由网关终结；关闭演示数据（`FSR_DEMO_DATA=0` 且 `features.demoData=false`）、`FSR_ALLOW_DEFAULT_ADMIN=0`。本地账号会话 Cookie 仅在 `FSR_ENV=production` 且运行时策略 `security.sessionCookieSecureInProduction` 开启（默认开启，可在运行中心关闭）时带 `Secure` 标志；非生产环境为 false 以便本地 HTTP 调试。生产必须同时启用 HTTPS。
 
 ## 9. 第三方与许可
 

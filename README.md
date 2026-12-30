@@ -56,14 +56,14 @@ docker compose -f infra/docker-compose.yml exec api \
 
 Success signs: `postgres`, `redis`, `api`, `worker`, `beat`, `web` and `nginx` are running, services with health checks are `healthy`, and opening <http://localhost:8080> shows the sign-in page. `curl -fsS http://localhost:8080/health` returns the API health response. The API container runs `alembic upgrade head` on startup; no manual migration step is needed for Compose.
 
-**Demo data (explicit opt-in, never in production).** Demo data is off by default (`FSR_DEMO_DATA=0`). To explore the fictional 白桦云 / 云舟 scenario:
+**Demo data (explicit opt-in, never in production).** Demo data is off by default. Enable it either with `FSR_DEMO_DATA=1` or through the runtime center's `features.demoData` database policy; the database policy takes effect on the next startup/seed. To explore the fictional 白桦云 / 云舟 scenario:
 
 ```bash
 docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
   python scripts/seed_demo.py
 ```
 
-Only with `FSR_DEMO_DATA=1`, seven fictional demo accounts are created: `admin`, `auditor`, `employee`, `analyst`, `reviewer`, `lead`, `eng` at `frontier.local`, all with password `demo1234!`. See [docs/demo.md](docs/demo.md) for roles, the scenario and a guided demo path. Keep `FSR_DEMO_DATA=0` and do not run the seed script in production.
+When demo data is enabled, seven fictional demo accounts are created: `admin`, `auditor`, `employee`, `analyst`, `reviewer`, `lead`, `eng` at `frontier.local`, all with password `demo1234!`. See [docs/demo.md](docs/demo.md) for roles, the scenario and a guided demo path. Keep demo data off and do not run the seed script in production.
 
 ## Local development
 
@@ -77,7 +77,7 @@ npm ci --prefix apps/web
 npm --prefix apps/web run dev                                       # http://127.0.0.1:3000
 ```
 
-- Local defaults use SQLite (`./data/fsr.sqlite3`), the offline rules analyzer, no external fetch and no external channels. Create an administrator with `.venv/bin/python scripts/create_admin.py --email admin@frontier.local`; enable demo data only with `FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py`.
+- Local defaults use SQLite (`./data/fsr.sqlite3`), the offline rules analyzer, no external fetch and no external channels. Create an administrator with `.venv/bin/python scripts/create_admin.py --email admin@frontier.local`; enable demo data with `FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py` or the runtime-center `features.demoData` policy.
 - Or start both processes with `bash scripts/dev-up.sh`.
 - Python 3.9+ is supported locally; the container images use Python 3.11. If a local Python links against LibreSSL and lacks `hashlib.scrypt`, the backend falls back to PBKDF2-SHA256.
 
@@ -116,7 +116,7 @@ docker compose -f infra/docker-compose.yml --env-file infra/.env.example config 
 bash scripts/verify.sh        # runs API tests, web typecheck/build, worker/shell syntax and compose config
 ```
 
-Acceptance criteria AC-01–AC-57 are tracked individually in [docs/acceptance-status.md](docs/acceptance-status.md). Locally, the API pytest suite (66 tests), frontend `typecheck`/`build`, an empty-database Alembic upgrade and `bash scripts/verify.sh` pass; per-criterion mapping and independent acceptance are still pending, so this README does not claim that all acceptance criteria pass. Actual evidence and per-item status are recorded in that file. **Enterprise integrations pending environment validation** — OIDC/LDAP, real model gateways and external notification channels require a target environment. The full Compose stack, PostgreSQL/Redis integration, backup/restore drills and capacity checks require a real environment; only `docker compose config`, worker logic smoke tests through SQLite, the API test suite and frontend build have been run locally.
+Acceptance criteria AC-01–AC-57 are tracked individually in [docs/acceptance-status.md](docs/acceptance-status.md). Locally, the API pytest suite (71 tests), frontend `typecheck`/`build`, an empty-database Alembic upgrade and `bash scripts/verify.sh` pass; per-criterion mapping and independent acceptance are still pending, so this README does not claim that all acceptance criteria pass. Actual evidence and per-item status are recorded in that file. **Enterprise integrations pending environment validation** — OIDC/LDAP, real model gateways and external notification channels require a target environment. The full Compose stack, PostgreSQL/Redis integration, backup/restore drills and capacity checks require a real environment; only `docker compose config`, worker logic smoke tests through SQLite, the API test suite and frontend build have been run locally.
 
 ## Project structure
 

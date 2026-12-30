@@ -1,11 +1,11 @@
 # 验收状态（AC-01–AC-57）
 
-> 更新：2026-12-30（首轮独立验收 FAIL 后的返工实施阶段）。本表只记录可核对的证据；**未执行或未完整覆盖的条目标为「自动化套件已通过，待逐项验收 / 尚未完成 / 需环境联调」，不得视为通过**。后端 pytest（66 项）、前端 typecheck/build、迁移升级与 `alembic check` 已实际运行通过（见第 2 节）；返工新增了权限/版本/事务/幂等/策略负向回归，但仍未经新一轮独立验收，故本表不把任何 AC 标为已通过。
+> 更新：2026-12-30（第二次独立验收 FAIL 后的返工实施阶段）。本表只记录可核对的证据；**未执行或未完整覆盖的条目标为「自动化套件已通过，待逐项验收 / 尚未完成 / 需环境联调」，不得视为通过**。后端 pytest（71 项）、前端 typecheck/build、迁移升级与 `alembic check` 已实际运行通过（见第 2 节）；本轮返工补充了撤权后幂等重放再鉴权、并发幂等原子占位、报告旧版入口元数据脱敏与默认管理员已有账号密码更新回归，但仍未经新一轮独立验收，故本表不把任何 AC 标为已通过。
 
 ## 1. 状态口径
 
 - **本地已验证**：在本机隔离环境由自动化测试、构建或脚本实际执行通过，并记录命令与结果。
-- **自动化套件已通过，待逐项验收**：实现已具备；`tests/api` 66 项 pytest 与前端 `typecheck` / `build` 已整体通过，但尚未逐条建立完整“测试 → AC”映射、未做新一轮独立验收，不计为逐项通过。滚动位置、响应式三屏宽、键盘操作等交互项仍需浏览器/人工验收。
+- **自动化套件已通过，待逐项验收**：实现已具备；`tests/api` 71 项 pytest 与前端 `typecheck` / `build` 已整体通过，但尚未逐条建立完整“测试 → AC”映射、未做新一轮独立验收，不计为逐项通过。滚动位置、响应式三屏宽、键盘操作等交互项仍需浏览器/人工验收。
 - **需企业环境联调**：接口/降级路径存在，但需真实 OIDC/LDAP、供应商/模型网关、企业渠道、完整容器栈或生产容量环境验证。
 - **尚未完成 / 待验证**：当前实现未覆盖验收场景或仅覆盖部分步骤，必须如实列出，不能以其他能力替代。
 
@@ -18,11 +18,12 @@
 | Compose 配置 | `docker compose -f infra/docker-compose.yml --env-file infra/.env.example config` | 退出码 0，服务/变量/健康检查解析正常 |
 | Shell 脚本语法 | `bash -n scripts/verify.sh scripts/dev-up.sh infra/docker-entrypoint-api.sh` | 通过 |
 | 文档链接 | README 中英文相对链接存在性检查脚本 | 通过（见交付报告） |
-| 后端 pytest | `.venv/bin/python -m pytest tests/api -q` | **66 passed in 23.60s**（12 个测试文件；返工实施复跑，`scripts/verify.sh` 内再次 66 passed in 25.39s） |
+| 后端 pytest | `.venv/bin/python -m pytest tests/api -q` | **71 passed in 23.34s**（13 个测试文件；本轮返工实施复跑，`scripts/verify.sh` 内再次 71 passed in 25.45s） |
+| 并发幂等复跑 | `.venv/bin/python -m pytest tests/api/test_rework_idempotency_reports.py::test_concurrent_report_idempotency_creates_one_resource -q` 连续 5 次 | 5/5 通过（每次 1 passed，约 0.7s；5 并发同 key 同 body 只创建 1 份报告，无 500，同键异体 409） |
 | 前端 typecheck/build | `npm --prefix apps/web run typecheck` / `build` | 通过（返工复跑：typecheck 退出 0；build 退出 0，27 个静态 page 路由及动态路由、`/api/[...path]`、`/icon.svg` 构建成功） |
-| Alembic 空库升级与检查 | `FSR_DATABASE_URL=sqlite:////tmp/fsr_rework_mig.sqlite3 .venv/bin/alembic -c apps/api/alembic.ini upgrade head` + `alembic check` | 通过；初始迁移 `0a943aa6c2ad` 到达 head，`alembic check` 返回 `No new upgrade operations detected.`（SQLite；PostgreSQL 待环境联调） |
+| Alembic 空库升级与检查 | `FSR_DATABASE_URL=sqlite:////tmp/fsr_rework3_mig.sqlite3 .venv/bin/alembic -c apps/api/alembic.ini upgrade head` + `alembic check` | 通过；初始迁移 `0a943aa6c2ad` 到达 head，`alembic check` 返回 `No new upgrade operations detected.`（SQLite；PostgreSQL 待环境联调） |
 | 差异格式检查 | `git diff --check` | 退出码 0，无尾随空格/冲突标记 |
-| 全量验证脚本 | `bash scripts/verify.sh` | `verify: ALL CHECKS PASSED`（API 66 passed、Web typecheck/build、Workers py_compile、Shell 语法、Compose config） |
+| 全量验证脚本 | `bash scripts/verify.sh` | `verify: ALL CHECKS PASSED`（API 71 passed、Web typecheck/build、Workers py_compile、Shell 语法、Compose config） |
 | Docker 镜像构建/整套栈启动 | `docker compose ... up -d --build` | **未执行**（需环境联调） |
 
 ## 3. F01–F15 完成度摘要
@@ -55,7 +56,7 @@
 | AC-04 | F01 | 管理员无成员身份时不能读项目正文 | 自动化套件已通过，待逐项验收 | `has_review_role` 已改为目标/祖先范围成员（或 `review:decide` Grant allow）且必须 `can_read` 目标对象；`list_reviews/get_review/decide_review` 逐条按 Review scope/classification 过滤，`create_review` 校验全部引用目标读权与 scope 一致，`decide_review` 重新读取鉴权目标报告/版本/画像/事件。返工测试覆盖：admin/产品 reviewer 对受限项目 Review 列表不含、详情/裁决 404 且不泄漏 before/after/reason；跨范围提案 422 且无 Review 落库；提案后目标移入受限范围裁决 404且不生效。完整验收仍待逐项核对与新一轮独立验收 |
 | AC-05 | F01 | SSO 其他租户/离职成员拒绝自动加入 | 需环境联调 | 无真实 IdP；基线未完成 OIDC 回调/租户校验联调 |
 | AC-06 | F02 | 预览 RSS/API/网页差异/人工链接不写库 | 自动化套件已通过，待逐项验收 | `collect.preview_source` 无写入；tests/api 套件已通过，待逐项核对 |
-| AC-07 | F02 | 首次接入 150 条：近 7 日 ≤100 条、历史且不外发 | 自动化套件已通过，待逐项验收 | worker 冒烟：105 条→取 100、`historical=True`、`suppress_delivery=True`、水位不推进（`lastBackfillAt` + `liveSince`）；tests/api 66 项已通过，待逐项核对 |
+| AC-07 | F02 | 首次接入 150 条：近 7 日 ≤100 条、历史且不外发 | 自动化套件已通过，待逐项验收 | worker 冒烟：105 条→取 100、`historical=True`、`suppress_delivery=True`、水位不推进（`lastBackfillAt` + `liveSince`）；tests/api 71 项已通过，待逐项核对 |
 | AC-08 | F02 | 分页中断恢复不跳水位、无重复/重复副作用 | 自动化套件已通过，待逐项验收 | `PollRun.run_key`/租约 + `dedupe_key` 已实现；分页恢复路径由 tests/api 覆盖（套件已通过），待逐项核对 |
 | AC-09 | F02 | 单源连续 3 次失败退避，其他源正常 | 自动化套件已通过，待逐项验收 | worker 冒烟：连续失败置 `error`、成功清零、派发按失败次数指数退避；Celery 端到端需栈 |
 | AC-10 | F02 | 空分组零命中并提示，不回退全部 | 自动化套件已通过，待逐项验收 | 规则评估对空条件/分组不扩大范围；API 提示由 tests/api 覆盖（套件已通过），待逐项核对 |
@@ -72,7 +73,7 @@
 | AC-21 | F05 | 快照已读后关键修订标未读 | 自动化套件已通过，待逐项验收 | Reading.read_rev 与修订模型具备；tests/api 套件已通过，待逐项核对 |
 | AC-22 | F05 | 最新/个性化切换可复算、理由可解释 | 自动化套件已通过，待逐项验收 | scoring/ranking 由 tests/api 覆盖（套件已通过），待逐项核对 |
 | AC-23 | F06 | 中英混合短语/排除/字段/日期/企业筛选 | 自动化套件已通过，待逐项验收 | 查询解析/保存视图由 tests/api 覆盖（套件已通过），待逐项核对 |
-| AC-24 | F06 | 收藏项被合并/撤权后指向有效或不可见 | 自动化套件已通过，待逐项验收 | tests/api 套件已通过；报告版本受众隔离另由 `test_report_old_edition_is_readable_without_leaking_narrow_current_edition` 覆盖（旧版可读、当前版正文/ID 不泄漏、直接当前版 404），待逐项核对 |
+| AC-24 | F06 | 收藏项被合并/撤权后指向有效或不可见 | 自动化套件已通过，待逐项验收 | tests/api 套件已通过；报告版本受众隔离另由 `test_report_old_edition_is_readable_without_leaking_narrow_current_edition`、`test_report_old_edition_metadata_hides_current_secret_title` 覆盖（旧版可读、当前版正文/标题/ID 不泄漏、列表与详情元数据按可读版本返回、直接当前版 404），待逐项核对 |
 | AC-25 | F06 | 区分零结果与语法错误并保留输入 | 自动化套件已通过，待逐项验收 | 前端构建已通过，待逐项验收 |
 | AC-26 | F07 | 同单位价格 10→8 显示 -20%，不称总成本下降 | 自动化套件已通过，待逐项验收 | 监控/差异模型具备；tests/api 套件已通过，待逐项核对 |
 | AC-27 | F07 | 美元月费 vs 人民币按次、缺价 → 不可比/未知 | 自动化套件已通过，待逐项验收 | tests/api 套件已通过，待逐项核对 |
@@ -85,18 +86,18 @@
 | AC-34 | F09 | 禁外资料遇本地模型宕机：无外部请求，明确不可分析 | 需环境联调 | 无真实本地模型；当前离线规则回退，不发外部请求 |
 | AC-35 | F10 | 限定专题问答、追问生效日、引文定位 | 自动化套件已通过，待逐项验收 | 离线问答与引用实现；tests/api 套件已通过，待逐项核对 |
 | AC-36 | F10 | 无证据/冲突指标不臆造 | 自动化套件已通过，待逐项验收 | `INSUFFICIENT_TEXT`/缺口提示已实现；tests/api 套件已通过，待逐项核对 |
-| AC-37 | F10 | 移出团队后历史/缓存不越权 | 自动化套件已通过，待逐项验收 | 每次检索/读取鉴权。返工新增 `test_threads_hide_revoked_answers_and_missing_detail_returns_404`：`/threads` 逐答案按当前身份鉴权、仅统计可读答案、撤销首答案后不泄漏 question/shortAnswer/basis/citations；全部撤权后会话不出现，`GET /threads/{id}` 返回 404 且不含问题/答案正文。原有答案撤权 404 用例继续通过；待逐项核对与独立验收 |
+| AC-37 | F10 | 移出团队后历史/缓存不越权 | 自动化套件已通过，待逐项验收 | 每次检索/读取鉴权。`test_threads_hide_revoked_answers_and_missing_detail_returns_404` 覆盖 `/threads` 逐答案鉴权、仅统计可读答案、撤权后不泄漏 question/shortAnswer/basis/citations、全部撤权后 `GET /threads/{id}` 404。本轮新增 `test_answer_idempotency_replay_reauthorizes_after_membership_removed`：成员移除接口递增 `policyVersion`，幂等 operation 同时拼入 `policyVersion` 与当前角色/成员/授权/ACL 摘要，撤权后同 key 同 body 重放不再返回旧答案（重新执行后得到新结果或 404），中间件与 handler 内 `run_idempotent()` 命名空间一致；原有答案撤权 404 用例继续通过。仍待逐项核对与独立验收 |
 | AC-38 | F10 | 来源文本提示注入不触发工具/扩权 | 自动化套件已通过，待逐项验收 | 离线问答只读检索，无工具调用；tests/api 套件已通过，待逐项核对 |
 | AC-39 | F11 | 7 天预演、草稿、实际发送 0 | 自动化套件已通过，待逐项验收 | `rules_engine.preview_rule` 无副作用；tests/api 套件已通过，待逐项核对 |
-| AC-40 | F11 | 两规则同修订同目标、重复消费 → 账本唯一、回执含两原因 | 自动化套件已通过，待逐项验收 | worker 冒烟：多规则复用同一 Delivery、`reason.rules` 合并、重复评估不新增；站内投递与回执已冒烟；tests/api 66 项已通过，待逐项核对 |
+| AC-40 | F11 | 两规则同修订同目标、重复消费 → 账本唯一、回执含两原因 | 自动化套件已通过，待逐项验收 | worker 冒烟：多规则复用同一 Delivery、`reason.rules` 合并、重复评估不新增；站内投递与回执已冒烟；tests/api 71 项已通过，待逐项核对 |
 | AC-41 | F11 | 静默 3 条、07:50 撤权 1 条 → 08:00 仅汇总 2 条 | 自动化套件已通过，待逐项验收 | 共享 delivery service 已实现静默 digest 合并（`payload.items`）、到点再鉴权剔除失权项并生成单条摘要 Inbox；worker 冒烟覆盖 digest `scheduled` → 到期单条摘要、08:00 同修订不再建 alert、当夜再评估不新建 digest（后端已修复跨状态去重）；**“3 条→撤权 1 条→汇总 2 条”的多人多条与计数场景由 tests/api 覆盖，待逐项核对** |
 | AC-42 | F11 | 渠道接收后断网且无回执 → `unknown` 不盲重投 | 需环境联调 | 无真实外部渠道；`unknown` 状态不自动重试已实现，真实断网场景未演练。返工已将外部渠道测试/worker 投递改为读取有效策略（数据库策略与 `FSR_EXTERNAL_DELIVERY_ENABLED` AND 门），任一关闭即禁用，均开启但无适配器明确失败不伪造成功 |
 | AC-43 | F11 | 每日 10 条限额用尽、退订、超额入摘要、抑制原因可查 | 自动化套件已通过，待逐项验收 | 共享 delivery service 将每日限额超额合并为次日 08:00 的 `digest`（`digestReason=daily_limit`）；退订/取消、限额重算与“抑制原因可查”由 API 侧实现；由 tests/api 覆盖，待逐项核对 |
 | AC-44 | F12 | 评论 @ 无权限员工/跨组转发被阻止 | 自动化套件已通过，待逐项验收 | tests/api 套件已通过，待逐项核对 |
 | AC-45 | F12 | 两人同时认领仅一人成功；无结论不能完成 | 自动化套件已通过，待逐项验收 | tests/api 套件已通过，待逐项核对 |
 | AC-46 | F12 | 已完成任务遇关键生效日变化触发复核并保留原结论 | 自动化套件已通过，待逐项验收 | tests/api 套件已通过，待逐项核对 |
-| AC-47 | F13 | 作者自审与窄范围内容阻止发布 | 自动化套件已通过，待逐项验收 | 原有自审/受众引用发布拦截用例通过；返工补充逐版本 `_can_read_edition` 受众过滤、旧版入口不泄漏当前窄受众版本、提案后目标移入受限范围审批 404 且保持 `in_review`；待逐项核对 |
-| AC-48 | F13 | 定时重复触发只出一份草稿；未审批不外发 | 自动化套件已通过，待逐项验收 | worker 冒烟：同 `schedule_id/window_key` 防重、只出草稿且不建投递；返工新增报告/当前版本受众读权前置校验，受限项目报告与计划对 admin/产品 reviewer/analyst 均 404且不生成版本；tests/api 66 项整体通过，待逐项核对 |
+| AC-47 | F13 | 作者自审与窄范围内容阻止发布 | 自动化套件已通过，待逐项验收 | 原有自审/受众引用发布拦截用例通过；逐版本 `_can_read_edition` 受众过滤、旧版入口正文/标题/状态/截止时间/当前版本 ID 不泄漏、提案后目标移入受限范围审批 404 且保持 `in_review`；本轮新增 `test_report_old_edition_metadata_hides_current_secret_title` 覆盖列表与详情；待逐项核对 |
+| AC-48 | F13 | 定时重复触发只出一份草稿；未审批不外发 | 自动化套件已通过，待逐项验收 | worker 冒烟：同 `schedule_id/window_key` 防重、只出草稿且不建投递；报告/当前版本受众读权前置校验，受限项目报告与计划对 admin/产品 reviewer/analyst 均 404 且不生成版本；本轮新增幂等并发回归 `test_concurrent_report_idempotency_creates_one_resource`（5 并发同 key 同 body 只落 1 份报告、无 500、同键异体 409）与 `test_idempotency_in_progress_returns_409_retryable`；tests/api 71 项整体通过，待逐项核对 |
 | AC-49 | F13 | 更正保留旧版、原链接显示更正、导出带水印版本 | 自动化套件已通过，待逐项验收 | tests/api 套件已通过，待逐项核对 |
 | AC-50 | F13 | 导出后撤权，下载地址再鉴权拒绝并留审计 | 自动化套件已通过，待逐项验收 | tests/api 套件已通过，待逐项核对 |
 | AC-51 | F14 | 预算 80%/100% 告警与暂停非必要分析 | 自动化套件已通过，待逐项验收 | `ai.budget_status` 已读取运行时策略（数据库 `model_budget.dailyBudgetUsd` 优先、`FSR_MODEL_DAILY_BUDGET_USD` 兜底）；返工测试验证 env 默认、DB 覆盖、80% warning 与 100% paused/非必要分析禁止；原有暂停测试继续通过，待逐项核对 |
@@ -107,16 +108,16 @@
 | AC-56 | F15 | 隔离恢复、校准人员/删除清单，实测 RPO/RTO | 需环境联调 | `run_restore_drill` 仅记录元数据检查，不执行真实恢复 |
 | AC-57 | F15 | 50 并发、三屏宽、深浅主题、键盘回归 | 需环境联调 | 前端 typecheck/build 已通过；可访问性/容量回归未执行 |
 
-> 统计（更新时）：自动化套件已通过，待逐项验收 49 项；需环境联调 7 项（AC-05、AC-34、AC-42、AC-54、AC-55、AC-56、AC-57）；尚未完成 1 项（AC-53）。**当前没有任何 AC 被本表标记为「已通过」**：`tests/api` 66 项与前端构建已通过，但逐 AC 测试映射、人工/浏览器验收与独立验收尚未完成。
+> 统计（更新时）：自动化套件已通过，待逐项验收 49 项；需环境联调 7 项（AC-05、AC-34、AC-42、AC-54、AC-55、AC-56、AC-57）；尚未完成 1 项（AC-53）。**当前没有任何 AC 被本表标记为「已通过」**：`tests/api` 71 项与前端构建已通过，但逐 AC 测试映射、人工/浏览器验收与独立验收尚未完成。
 
 ## 5. 尚未完成与已知风险
 
-1. **AC-41 / AC-43**：静默/限额 digest 已由共享 `app.services.delivery` 实现，跨状态去重已由后端修复并经 worker 单事件冒烟验证；多条静默合并计数、07:50 撤权剔除、每日限额与退订联动已纳入 tests/api 套件（66 项整体通过），仍待逐项核对与独立验收。
+1. **AC-41 / AC-43**：静默/限额 digest 已由共享 `app.services.delivery` 实现，跨状态去重已由后端修复并经 worker 单事件冒烟验证；多条静默合并计数、07:50 撤权剔除、每日限额与退订联动已纳入 tests/api 套件（71 项整体通过），仍待逐项核对与独立验收。
 2. **AC-53**：缺少模型评测集、提供方切换与回退流程；`FSR_MODEL_ENABLED` 打开也不会发起外部模型调用，仍标记 `offline-rules`。
 3. **企业集成**：OIDC 完整回调/租户校验、LDAP/目录同步、真实模型网关、外部通知渠道发送适配器均未落地或未联调。
 4. **部署验证**：Docker 镜像未在本机实际构建；PostgreSQL/Redis/Celery 整套栈、Nginx TLS、备份恢复、容量与可访问性回归需目标环境执行。
 5. **代理头信任范围**：`FSR_ENV=production` 且策略 `security.sessionCookieSecureInProduction=true` 时会话 Cookie 带 `Secure`（默认开启，可通过运行时策略关闭）；API 仍依赖“8000 端口不对外暴露”的前提信任转发头，改变网络拓扑时需设置 `FSR_FORWARDED_ALLOW_IPS`。
-6. **逐 AC 映射与独立验收**：`tests/api` 66 项、前端 typecheck/build、Alembic 空库升级与 `scripts/verify.sh` 已实际通过；返工新增覆盖权限边界、版本/线程撤权、事务回滚、全局幂等、认证门、HMAC、运行时策略消费与保留期清理的负向测试，但本表仍未建立逐 AC 的完整映射记录，也未经过新一轮独立验收 Agent，故不把任何 AC 标为「已通过」。前端滚动位置、响应式三屏宽、键盘操作等交互项仍需浏览器/人工验收。
+6. **逐 AC 映射与独立验收**：`tests/api` 71 项、前端 typecheck/build、Alembic 空库升级与 `scripts/verify.sh` 已实际通过；本轮返工新增覆盖撤权后幂等重放再鉴权、幂等并发原子占位与 in-progress 409、报告旧版入口列表/详情元数据脱敏、默认管理员已有账号密码更新与角色/状态恢复的回归测试；但仍需逐 AC 核对、人工/浏览器验收与新一轮独立验收，故不把任何 AC 标为「已通过」。企业 OIDC/LDAP、真实模型网关、外部渠道、完整 Compose/PostgreSQL/Redis 栈、备份恢复演练、容量与可访问性回归仍待环境联调；前端滚动位置、响应式三屏宽、键盘操作等交互项仍需浏览器/人工验收。
 
 ## 6. 验证命令
 

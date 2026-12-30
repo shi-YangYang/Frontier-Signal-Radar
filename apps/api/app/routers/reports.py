@@ -114,12 +114,20 @@ def _safe_edition_payload(db: DBSession, user, report: Report, edition: ReportEd
     return data
 
 
+def _readable_editions(db: DBSession, user, report: Report) -> List[ReportEdition]:
+    editions = db.scalars(
+        select(ReportEdition).where(ReportEdition.report_id == report.id).order_by(ReportEdition.rev.desc())
+    ).all()
+    return [edition for edition in editions if _can_read_edition(db, user, report, edition)]
+
+
 def _safe_report_payload(
     db: DBSession,
     user,
     report: Report,
     *,
     include_editions: bool = True,
+    preferred_edition: Optional[ReportEdition] = None,
 ) -> dict:
     """Serialize a report with every edition filtered by the caller's current rights."""
     data = report_dict(db, report, include_editions=False)
@@ -128,14 +136,31 @@ def _safe_report_payload(
     data["currentEdition"] = _safe_edition_payload(db, user, report, current) if current_readable else None
     if current is not None and not current_readable:
         data["currentEditionId"] = None
+        readable = _readable_editions(db, user, report)
+        fallback = None
+        if preferred_edition is not None and any(edition.id == preferred_edition.id for edition in readable):
+            fallback = preferred_edition
+        elif readable:
+            fallback = readable[0]
+        if fallback is not None:
+            audience_scope_id, audience_classification = _audience(db, report, fallback)
+            data["title"] = fallback.title
+            data["status"] = fallback.status
+            data["scopeId"] = audience_scope_id
+            data["classification"] = audience_classification
+            data["updatedAt"] = iso(fallback.updated_at)
+            data["cutoff"] = None
+        else:
+            data["title"] = None
+            data["status"] = None
+            data["scopeId"] = None
+            data["classification"] = None
+            data["updatedAt"] = None
+            data["cutoff"] = None
     if include_editions:
-        editions = db.scalars(
-            select(ReportEdition).where(ReportEdition.report_id == report.id).order_by(ReportEdition.rev.desc())
-        ).all()
         data["editions"] = [
             _safe_edition_payload(db, user, report, edition)
-            for edition in editions
-            if _can_read_edition(db, user, report, edition)
+            for edition in _readable_editions(db, user, report)
         ]
     return data
 
@@ -262,18 +287,18 @@ def list_reports(
     rows = list(db.scalars(select(Report).order_by(Report.updated_at.desc())).all())
     visible = []
     for report in rows:
-        if not _can_view_report(db, user, report):
-            continue
-        if scopeId and report.scope_id != scopeId:
-            continue
-        if status and report.status != status:
-            continue
-        if kind and report.kind != kind:
+        if not _can_view_report(db, user, report) and not _readable_editions(db, user, report):
             continue
         visible.append(report)
     items = []
-    for report in visible[:limit_value]:
+    for report in visible:
         d = _safe_report_payload(db, user, report, include_editions=False)
+        if scopeId and d.get("scopeId") != scopeId:
+            continue
+        if status and d.get("status") != status:
+            continue
+        if kind and d.get("kind") != kind:
+            continue
         edition = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
         edition_readable = edition is not None and _can_read_edition(db, user, report, edition)
         d["canEdit"] = _can_edit_report(db, user, report) and edition_readable and edition.status in ("draft", "rejected")
@@ -291,7 +316,7 @@ def list_reports(
             )
         )
         items.append(d)
-    return wrap({"items": items, "total": len(visible)}, request)
+    return wrap({"items": items[:limit_value], "total": len(items)}, request)
 
 
 @router.post("/reports")
@@ -395,7 +420,7 @@ def get_report(
             raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
     elif not _can_read_edition(db, user, report, current):
         raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
-    data = _safe_report_payload(db, user, report, include_editions=True)
+    data = _safe_report_payload(db, user, report, include_editions=True, preferred_edition=requested_edition)
     current_readable = current is not None and _can_read_edition(db, user, report, current)
     data["canEdit"] = (
         current_readable
