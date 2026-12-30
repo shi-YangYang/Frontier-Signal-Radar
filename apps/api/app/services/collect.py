@@ -83,17 +83,29 @@ def parse_rss(xml_text: str, base_url: str = "") -> list[dict]:
     if items:
         return items
     # Atom
-    for entry in root.findall(".//atom:entry", ns) or root.findall(".//entry"):
-        title_node = entry.find("atom:title", ns) or entry.find("title")
+    def find_first(node: ET.Element, *names: str) -> Optional[ET.Element]:
+        for name in names:
+            found = node.find(name, ns) if name.startswith("atom:") else node.find(name)
+            if found is not None:
+                return found
+        return None
+
+    atom_entries = root.findall(".//atom:entry", ns)
+    if not atom_entries:
+        atom_entries = root.findall(".//entry")
+    for entry in atom_entries:
+        title_node = find_first(entry, "atom:title", "title")
         title = "".join(title_node.itertext()).strip() if title_node is not None else "无标题"
-        link_node = entry.find("atom:link", ns) or entry.find("link")
+        link_nodes = entry.findall("atom:link", ns) or entry.findall("link")
+        link_node = next((n for n in link_nodes if n.get("rel", "alternate") == "alternate"), link_nodes[0] if link_nodes else None)
         link = link_node.get("href", "") if link_node is not None else ""
-        id_node = entry.find("atom:id", ns) or entry.find("id")
+        id_node = find_first(entry, "atom:id", "id")
         guid = (id_node.text or "").strip() if id_node is not None else link or title
-        summary_node = entry.find("atom:summary", ns) or entry.find("summary")
-        content_node = entry.find("atom:content", ns) or entry.find("content")
-        content = "".join((content_node or summary_node).itertext()).strip() if (content_node is not None or summary_node is not None) else ""
-        published_node = entry.find("atom:published", ns) or entry.find("published")
+        summary_node = find_first(entry, "atom:summary", "summary")
+        content_node = find_first(entry, "atom:content", "content")
+        body_node = content_node if content_node is not None else summary_node
+        content = "".join(body_node.itertext()).strip() if body_node is not None else ""
+        published_node = find_first(entry, "atom:published", "published", "atom:updated", "updated")
         published = published_node.text if published_node is not None else None
         items.append({
             "externalId": guid,
@@ -115,21 +127,41 @@ def parse_json_api(text: str) -> list[dict]:
         payload = json.loads(text)
     except Exception as exc:
         raise CollectError("JSON API 内容无法解析。") from exc
-    rows = payload.get("items") if isinstance(payload, dict) else payload
+    if isinstance(payload, dict):
+        rows = payload.get("items") or payload.get("hits") or payload.get("results") or payload.get("data")
+    else:
+        rows = payload
     if not isinstance(rows, list):
         raise CollectError("JSON API 需要 items 数组。")
     items = []
     for row in rows:
         if not isinstance(row, dict):
             continue
-        title = str(row.get("title") or row.get("headline") or "无标题")
-        external_id = str(row.get("id") or row.get("externalId") or row.get("url") or title)
+        # Hugging Face Daily Papers wrap each entry in {"paper": {...}}.
+        paper = row.get("paper") if isinstance(row.get("paper"), dict) else None
+        source_row = paper or row
+        title = str(source_row.get("title") or row.get("title") or row.get("headline") or "无标题")
+        external_id = str(source_row.get("id") or row.get("id") or row.get("objectID") or row.get("externalId") or row.get("url") or title)
+        url = str(source_row.get("url") or row.get("url") or row.get("link") or "")
+        if paper is not None and paper.get("id"):
+            url = url or f"https://huggingface.co/papers/{paper['id']}"
+        content = str(
+            source_row.get("summary") or source_row.get("content") or source_row.get("abstract")
+            or row.get("story_text") or row.get("summary") or row.get("content") or ""
+        )
+        published_raw = (
+            source_row.get("publishedAt") or source_row.get("published_at") or source_row.get("published")
+            or row.get("publishedAt") or row.get("published_at") or row.get("date") or row.get("created_at")
+        )
+        published_at = _parse_date(published_raw)
+        if published_at is None and isinstance(row.get("created_at_i"), (int, float)):
+            published_at = datetime.fromtimestamp(float(row["created_at_i"]), tz=timezone.utc)
         items.append({
             "externalId": external_id,
             "title": title,
-            "url": str(row.get("url") or row.get("link") or ""),
-            "content": str(row.get("content") or row.get("summary") or ""),
-            "publishedAt": _parse_date(row.get("publishedAt") or row.get("published_at") or row.get("date")),
+            "url": url,
+            "content": content,
+            "publishedAt": published_at,
             "originFamily": str(row.get("originFamily") or row.get("origin_family") or external_id),
         })
     if not items:
@@ -212,18 +244,29 @@ def guard_outbound_url(url: str) -> None:
 
 
 def fetch_text(url: str, *, timeout: float = 10.0, max_bytes: int = 2_000_000) -> str:
-    guard_outbound_url(url)
     import httpx
 
+    current = url
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; FrontierSignalRadar/0.1; +self-hosted-monitor)",
+        "Accept": "application/rss+xml, application/atom+xml, application/json, application/xml, text/xml, */*",
+    }
     with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-        resp = client.get(url)
-        if resp.is_redirect:
-            raise CollectError("重定向地址未被允许。")
-        resp.raise_for_status()
-        content = resp.content
-        if len(content) > max_bytes:
-            raise CollectError("响应体积超过限制。")
-        return content.decode(resp.encoding or "utf-8", errors="replace")
+        for _ in range(4):
+            guard_outbound_url(current)
+            resp = client.get(current, headers=headers)
+            if resp.is_redirect:
+                location = resp.headers.get("location")
+                if not location:
+                    raise CollectError("重定向缺少目标地址。")
+                current = urljoin(current, location)
+                continue
+            resp.raise_for_status()
+            content = resp.content
+            if len(content) > max_bytes:
+                raise CollectError("响应体积超过限制。")
+            return content.decode(resp.encoding or "utf-8", errors="replace")
+    raise CollectError("重定向次数超过限制。")
 
 
 def preview_source(provider: str, url: str, *, sample: Optional[str] = None, fallback: Optional[str] = None) -> dict:

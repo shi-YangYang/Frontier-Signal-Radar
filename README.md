@@ -17,7 +17,7 @@ Frontier-Signal-Radar (FSR) is a self-hostable AI frontier intelligence platform
 
 The platform is built for teams and researchers who want to run it on their own infrastructure: Next.js + React + beui on the frontend, FastAPI + SQLAlchemy on the backend, PostgreSQL 16 + Redis 7 + Celery worker/beat in production. External models, notification channels and SSO are optional integrations. When they are not configured, the product says so and keeps the local workflow usable — it never fakes a successful call, delivery or sign-in.
 
-Further reading: [Product understanding](docs/product-understanding.md) · [Architecture](docs/architecture.md) · [Deployment](docs/deployment.md) · [Operations](docs/operations.md) · [Acceptance status](docs/acceptance-status.md).
+Further reading: [Product understanding](docs/product-understanding.md) · [Architecture](docs/architecture.md) · [Model integration](docs/model-integration.md) · [Source research](docs/source-research.md) · [Deployment](docs/deployment.md) · [Operations](docs/operations.md) · [Acceptance status](docs/acceptance-status.md).
 
 ## Features
 
@@ -99,6 +99,8 @@ See [Deployment](docs/deployment.md) for Nginx routing, TLS, migrations, admin b
 - [Service boundaries](docs/service-boundaries.md) — module responsibilities and processing contracts
 - [Traceability](docs/traceability.md) — work packages, F01–F15 and AC-01–AC-57 mapping
 - [Architecture](docs/architecture.md) — system design, module boundaries, runtime degradation, security boundaries
+- [Model integration](docs/model-integration.md) — real OpenAI-compatible gateway, credential references, citation validation, live verification
+- [Source research](docs/source-research.md) — verified feeds/APIs, rate limits/licensing, catalog and import workflow
 - [Deployment](docs/deployment.md) — Compose, Nginx, production configuration, backups, upgrades, rollback
 - [Operations](docs/operations.md) — metrics, alert thresholds, retention, drills, budget and incident runbooks
 - [Acceptance status](docs/acceptance-status.md) — per-criterion status and actual verification evidence
@@ -116,7 +118,7 @@ docker compose -f infra/docker-compose.yml --env-file infra/.env.example config 
 bash scripts/verify.sh        # runs API tests, web typecheck/build, worker/shell syntax and compose config
 ```
 
-Acceptance criteria AC-01–AC-57 are tracked individually in [docs/acceptance-status.md](docs/acceptance-status.md). Locally, the API pytest suite (71 tests), frontend `typecheck`/`build`, an empty-database Alembic upgrade and `bash scripts/verify.sh` pass; per-criterion mapping and independent acceptance are still pending, so this README does not claim that all acceptance criteria pass. Actual evidence and per-item status are recorded in that file. **Enterprise integrations pending environment validation** — OIDC/LDAP, real model gateways and external notification channels require a target environment. The full Compose stack, PostgreSQL/Redis integration, backup/restore drills and capacity checks require a real environment; only `docker compose config`, worker logic smoke tests through SQLite, the API test suite and frontend build have been run locally.
+Acceptance criteria AC-01–AC-57 are tracked individually in [docs/acceptance-status.md](docs/acceptance-status.md). Local verification passes: API pytest (78 tests), frontend `typecheck`/`build`, an empty-database Alembic upgrade, `bash scripts/verify.sh`, and the independent acceptance of the baseline (`spec-001`, PASS after rework). The real OpenAI-compatible model gateway has been verified live with a credential reference (see [Model integration](docs/model-integration.md)); secrets are never committed. Per-criterion production acceptance is still tracked honestly in that file: **environment validation is still required** for OIDC/LDAP, external notification channels, the full Compose stack with PostgreSQL/Redis/Celery, real backup/restore drills and capacity checks; AC-53 (model evaluation/switch workflow) remains incomplete. Checked-in 17 default feeds/APIs are listed in [Source research](docs/source-research.md) and `packages/sources/catalog.json`.
 
 ## Project structure
 

@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DBSession
+
+from ..models import Scope, Source
+from .collect import canonical_url
+
+ALLOWED_PROVIDERS = {"rss", "json_api", "web_diff", "manual"}
+ALLOWED_RIGHTS = {"link_only", "excerpt", "licensed_full"}
+
+
+def catalog_path() -> Path:
+    return Path(__file__).resolve().parents[4] / "packages" / "sources" / "catalog.json"
+
+
+def load_catalog() -> Dict[str, Any]:
+    path = catalog_path()
+    with path.open(encoding="utf-8") as handle:
+        data = json.load(handle)
+    sources = data.get("sources")
+    if not isinstance(sources, list):
+        raise ValueError("source catalog must contain a sources array")
+    seen = set()
+    for item in sources:
+        if not isinstance(item, dict) or not item.get("id") or not item.get("url"):
+            raise ValueError("source catalog entry requires id and url")
+        if item["id"] in seen:
+            raise ValueError(f"duplicate source catalog id: {item['id']}")
+        seen.add(item["id"])
+        if item.get("provider") not in ALLOWED_PROVIDERS:
+            raise ValueError(f"unsupported provider for {item['id']}")
+        if item.get("rights") not in ALLOWED_RIGHTS:
+            raise ValueError(f"unsupported rights for {item['id']}")
+    return data
+
+
+def import_catalog(
+    db: DBSession,
+    *,
+    scope_id: str,
+    include_web: bool = False,
+    source_ids: Optional[List[str]] = None,
+    dry_run: bool = False,
+    schedule_override: Optional[int] = None,
+    rights_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Idempotently import curated sources into a scope (no network, no fetching)."""
+    catalog = load_catalog()
+    scope = db.get(Scope, scope_id)
+    if scope is None:
+        raise ValueError(f"scope not found: {scope_id}")
+    if rights_override is not None and rights_override not in ALLOWED_RIGHTS:
+        raise ValueError("rights_override must be link_only, excerpt or licensed_full")
+    wanted = set(source_ids or [])
+    imported = skipped = 0
+    imported_ids: List[str] = []
+    hosts = set()
+    for item in catalog["sources"]:
+        if wanted and item["id"] not in wanted:
+            continue
+        if not item.get("defaultEnabled", False) and not include_web:
+            continue
+        if not wanted and item.get("provider") == "web_diff" and not include_web:
+            continue
+        url = item["url"]
+        normalized = canonical_url(url)
+        host = url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
+        hosts.add(host)
+        existing = db.scalar(
+            select(Source).where(
+                Source.scope_id == scope_id,
+                Source.provider == item["provider"],
+                Source.normalized_key == normalized,
+            )
+        )
+        if existing is not None:
+            skipped += 1
+            continue
+        imported += 1
+        imported_ids.append(item["id"])
+        if dry_run:
+            continue
+        db.add(
+            Source(
+                name=item["name"],
+                provider=item["provider"],
+                url=url,
+                normalized_key=normalized,
+                scope_id=scope_id,
+                rights=rights_override or item["rights"],
+                schedule_seconds=int(schedule_override or item.get("scheduleSeconds") or 3600),
+                state="active",
+                config={"catalogId": item["id"], "catalogVersion": catalog.get("version"), "verifiedAt": catalog.get("checkedAt"), "homepage": item.get("homepage")},
+                cursor={},
+                classification="restricted" if scope.kind == "project" else "internal",
+            )
+        )
+    if dry_run:
+        db.rollback()
+    else:
+        db.commit()
+    return {
+        "scopeId": scope_id,
+        "catalogVersion": catalog.get("version"),
+        "checkedAt": catalog.get("checkedAt"),
+        "imported": imported,
+        "skipped": skipped,
+        "dryRun": dry_run,
+        "includeWeb": include_web,
+        "importedIds": imported_ids,
+        "allowlistHosts": sorted(hosts),
+    }

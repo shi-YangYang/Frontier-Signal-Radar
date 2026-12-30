@@ -17,7 +17,7 @@ Frontier-Signal-Radar（FSR，前沿雷达）是一个可自托管的 AI 前沿�
 
 平台面向希望自行掌控部署与数据的团队与研究者：前端使用 Next.js + React + beui，后端使用 FastAPI + SQLAlchemy，生产环境由 PostgreSQL 16、Redis 7、Celery worker/beat 与 Nginx 组成。外部模型、通知渠道与 SSO 都是可选集成；未配置时界面与服务会明确说明不可用，并保留本地工作流——不会伪造调用、投递或登录成功。
 
-延伸阅读：[产品理解](docs/product-understanding.md) · [系统架构](docs/architecture.md) · [部署指南](docs/deployment.md) · [运维手册](docs/operations.md) · [验收状态](docs/acceptance-status.md)。
+延伸阅读：[产品理解](docs/product-understanding.md) · [系统架构](docs/architecture.md) · [模型接入](docs/model-integration.md) · [消息源调研](docs/source-research.md) · [部署指南](docs/deployment.md) · [运维手册](docs/operations.md) · [验收状态](docs/acceptance-status.md)。
 
 ## 功能概览
 
@@ -99,6 +99,8 @@ Nginx 路由、TLS、迁移、管理员初始化、备份恢复、升级与回�
 - [服务边界](docs/service-boundaries.md) — 模块职责与处理合同
 - [追踪表](docs/traceability.md) — 工作包、F01–F15 与 AC-01–AC-57 映射
 - [系统架构](docs/architecture.md) — 总体设计、模块边界、运行时降级与安全边界
+- [模型接入](docs/model-integration.md) — 真实 OpenAI 兼容网关、凭据引用、引文校验与实测结果
+- [消息源调研](docs/source-research.md) — 已验证订阅源/API、限流与许可、来源目录与导入流程
 - [部署指南](docs/deployment.md) — Compose、Nginx、生产配置、备份、升级与回滚
 - [运维手册](docs/operations.md) — 指标、告警阈值、保留期、演练、预算与故障手册
 - [验收状态](docs/acceptance-status.md) — 逐项状态与实际验证证据
@@ -116,7 +118,7 @@ docker compose -f infra/docker-compose.yml --env-file infra/.env.example config 
 bash scripts/verify.sh        # 依次运行 API 测试、前端 typecheck/build、worker/shell 语法与 Compose 配置
 ```
 
-AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地已通过 API pytest（71 项）、前端 typecheck/build、空库 Alembic 升级与 `bash scripts/verify.sh`；逐项测试映射与独立验收仍在进行，因此本 README 不声称所有验收已通过，实际证据与逐项状态以该文件为准。**企业集成需环境联调**——OIDC/LDAP、真实模型网关与外部通知渠道需要目标环境；完整 Compose 栈、PostgreSQL/Redis 联调、备份恢复演练与容量验证也需要真实环境。目前这些部分只在本地执行过 `docker compose config`、基于 SQLite 的 worker 逻辑冒烟、API 测试套件与前端构建。
+AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地验证已通过：API pytest（78 项）、前端 typecheck/build、空库 Alembic 升级、`bash scripts/verify.sh`，以及基线独立的独立验收（`spec-001`，返工后 PASS）。真实 OpenAI 兼容模型网关已使用凭据引用完成实测（见[模型接入](docs/model-integration.md)），密钥不入仓库。逐项生产验收仍如实记录在该文件：OIDC/LDAP、外部通知渠道、含 PostgreSQL/Redis/Celery 的完整 Compose 栈、真实备份恢复演练与容量验证仍**需要环境联调**；AC-53（模型评测与切换流程）尚未完成。已核实的 17 个默认可接入订阅源/API 见[消息源调研](docs/source-research.md) 与 `packages/sources/catalog.json`。
 
 ## 项目结构
 
