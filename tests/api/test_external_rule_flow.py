@@ -72,6 +72,7 @@ def _create_external_rule(
     channel_id: str,
     *,
     name: str = "云舟外部推送",
+    keyword: str = "云舟",
     quiet: dict | None = None,
     daily_limit: int = 10,
 ) -> str:
@@ -81,7 +82,7 @@ def _create_external_rule(
             "name": name,
             "scopeId": "company",
             "mode": "event",
-            "predicate": {"field": "keyword", "op": "contains", "value": "云舟"},
+            "predicate": {"field": "keyword", "op": "contains", "value": keyword},
             "destinations": [{"kind": "webhook", "channelId": channel_id}],
             "timezone": "Asia/Shanghai",
             "quiet": quiet or {},
@@ -177,6 +178,54 @@ def test_channel_patch_lifecycle_permissions_and_audit(admin, employee, db_sessi
     assert secret_url not in listing.text and credential_ref not in listing.text
 
 
+def test_rule_channels_lists_only_approved_enabled_and_readable(admin, employee, eng, outbound_enabled):
+    db = outbound_enabled
+    channel_id = _create_channel(admin, name="规则渠道下拉测试")
+
+    def listing(client):
+        response = client.get(f"{API}/channels")
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        return response, data, {item["id"]: item for item in data["items"]}
+
+    response, data, items = listing(admin)
+    assert channel_id not in items
+    assert "RULE_FLOW_WEBHOOK_URL" not in response.text and "RULE_FLOW_WEBHOOK_SECRET" not in response.text
+    assert data["externalDeliveryEnabled"] is True
+
+    assert admin.patch(f"{API}/admin/channels/{channel_id}", json={"approved": True}).status_code == 200
+    _, _, items = listing(admin)
+    assert channel_id not in items, "approved but disabled channels must not be selectable"
+
+    assert admin.patch(f"{API}/admin/channels/{channel_id}", json={"enabled": True}).status_code == 200
+    response, _, items = listing(admin)
+    assert channel_id in items
+    item = items[channel_id]
+    assert item == {
+        "id": channel_id,
+        "kind": "webhook",
+        "name": "规则渠道下拉测试",
+        "scopeId": "company",
+        "external": True,
+    }
+    assert "RULE_FLOW_WEBHOOK_URL" not in response.text and "RULE_FLOW_WEBHOOK_SECRET" not in response.text
+
+    _, _, employee_items = listing(employee)
+    assert channel_id in employee_items
+
+    restricted = admin.post(
+        f"{API}/admin/channels",
+        json={"kind": "in_app", "name": "工程受限渠道", "scopeId": "project-eng-secret"},
+    )
+    assert restricted.status_code == 201, restricted.text
+    restricted_id = restricted.json()["data"]["id"]
+    _, _, admin_items = listing(admin)
+    assert restricted_id not in admin_items
+    _, _, eng_items = listing(eng)
+    assert restricted_id in eng_items
+    assert all(set(entry) == {"id", "kind", "name", "scopeId", "external"} for entry in eng_items.values())
+
+
 def test_external_rule_evaluation_queues_and_worker_delivers(admin, outbound_enabled, monkeypatch):
     db = outbound_enabled
     secret_url = "https://hooks.example.test/hook/rule-flow"
@@ -270,6 +319,77 @@ def test_external_rule_skips_unapproved_or_disabled_channel(admin, outbound_enab
     assert again["externalSkipped"] >= 1 and again["externalScheduled"] == 0
     db_session.expire_all()
     assert not db_session.scalars(select(Delivery).where(Delivery.rule_id == rule_id)).all()
+
+
+def test_external_failed_delivery_retry_requeues_for_worker(admin, outbound_enabled, monkeypatch):
+    db = outbound_enabled
+    secret_url = "https://hooks.example.test/hook/retry-flow"
+    monkeypatch.setenv("RULE_FLOW_WEBHOOK_URL", secret_url)
+    calls = _install_fake_transport(monkeypatch, response={"code": 0})
+
+    channel_id = _create_channel(admin, name="外部失败重试渠道")
+    _approve_and_enable(admin, channel_id)
+    rule_id = _create_external_rule(admin, channel_id, name="单事件外部重试", keyword="下调")
+    evaluated = admin.post(f"{API}/rules/{rule_id}/evaluate", json={"now": "2026-12-30T06:00:00+00:00"})
+    assert evaluated.status_code == 200, evaluated.text
+    assert evaluated.json()["data"]["externalScheduled"] == 1
+
+    db.expire_all()
+    row = db.scalar(select(Delivery).where(Delivery.rule_id == rule_id))
+    assert row is not None and row.state == "pending"
+    delivery_id = row.id
+    row.state = "failed"
+    row.last_error = "webhook_http_503"
+    row.attempt_count = 1
+    row.next_attempt_at = None
+    db.commit()
+
+    retried = admin.post(f"{API}/deliveries/{delivery_id}/retry", json={})
+    assert retried.status_code == 200, retried.text
+    data = retried.json()["data"]
+    assert data["state"] == "pending"
+    assert data["attemptCount"] == 1, "queueing an external retry must not count as a send attempt"
+    newest = data["receipts"][-1]
+    assert newest["state"] == "pending"
+    assert newest["receipt"]["queued"] is True
+    assert newest["receipt"]["channel"] == "webhook"
+    assert "mock" not in newest["receipt"]
+    assert "本地环境不发起真实外部请求" not in retried.text and "mock" not in retried.text.lower()
+
+    audits = db.scalars(select(AuditLog).where(AuditLog.action == "delivery.retry")).all()
+    assert len(audits) >= 1
+    audit_diff = audits[-1].diff
+    assert audit_diff["queued"] is True and audit_diff["mock"] is False
+    assert audit_diff["state"] == "pending"
+
+    while_pending = admin.post(f"{API}/deliveries/{delivery_id}/retry", json={})
+    assert while_pending.status_code == 409
+    assert while_pending.json()["error"]["code"] == "INVALID_DELIVERY_STATE"
+
+    from workers.jobs import deliver_pending
+
+    result = deliver_pending(limit=100, now=datetime.now(timezone.utc) + timedelta(seconds=30))
+    assert result["delivered"] >= 1 and result["failed"] == 0, result
+    assert len(calls) == 1
+    assert calls[0]["url"] == secret_url
+
+    db.expire_all()
+    delivered = db.get(Delivery, delivery_id)
+    assert delivered.state == "delivered" and delivered.last_error is None
+    assert delivered.attempt_count == 2
+    receipts = db.scalars(select(DeliveryReceipt).where(DeliveryReceipt.delivery_id == delivery_id)).all()
+    assert receipts[-1].state == "delivered" and receipts[-1].receipt["channel"] == "webhook"
+
+    delivered.state = "failed"
+    delivered.last_error = "manual_failure_for_gate_test"
+    delivered.next_attempt_at = None
+    db.commit()
+    revoked = admin.patch(f"{API}/admin/channels/{channel_id}", json={"approved": False})
+    assert revoked.status_code == 200
+    denied = admin.post(f"{API}/deliveries/{delivery_id}/retry", json={})
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "CHANNEL_NOT_APPROVED"
+    db.expire_all()
+    assert db.get(Delivery, delivery_id).state == "failed"
 
 
 def test_external_rule_quiet_hours_and_daily_limit_schedule(admin, outbound_enabled, db_session):

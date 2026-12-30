@@ -65,7 +65,7 @@ REASON_EXPLANATIONS = {
     "no_access": "发前再次鉴权失败，收件人当前不可读该内容。",
     "content_suppressed": "内容已撤回、合并或抑制，不发送。",
     "channel_unavailable": "渠道未启用或不可用，未发送。",
-    "external_not_sent": "本地评估器不发送外部渠道；需审批并启用外部投递开关。",
+    "external_not_sent": "外部渠道未启用、未审批或外部投递总开关未开启，未创建投递。",
     "no_recipient": "目标范围内没有可接收的活跃成员。",
 }
 
@@ -192,6 +192,39 @@ def list_rules(
         stmt = stmt.where(Rule.status == status)
     rows = db.scalars(stmt.order_by(Rule.updated_at.desc())).all()
     return wrap({"items": [_rule_payload(db, r) for r in rows], "total": len(rows)}, request)
+
+
+@router.get("/channels")
+def list_rule_channels(
+    request: Request,
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    """Approved, enabled and readable channels that may be used as rule destinations."""
+    rows = db.scalars(
+        select(Channel)
+        .where(Channel.enabled == True, Channel.approved == True)  # noqa: E712
+        .order_by(Channel.kind.asc(), Channel.name.asc(), Channel.created_at.asc())
+    ).all()
+    items = []
+    for channel in rows:
+        if not can_read(
+            db, user, scope_id=channel.scope_id, classification="internal",
+            object_type="channel", object_id=channel.id,
+        ):
+            continue
+        items.append({
+            "id": channel.id,
+            "kind": channel.kind,
+            "name": channel.name,
+            "scopeId": channel.scope_id,
+            "external": channel.kind != "in_app",
+        })
+    return wrap({
+        "items": items,
+        "total": len(items),
+        "externalDeliveryEnabled": runtime_policy.external_delivery_status(db)["enabled"],
+    }, request)
 
 
 @router.post("/rules/preview")
@@ -712,14 +745,17 @@ def retry_delivery(
                 audit_event(db, request, user, "delivery.retry", "delivery", delivery.id, scope_id=raw_event.scope_id if raw_event else None, result="denied", diff={"previousState": previous_state, "state": "cancelled", "reason": "no_access"})
                 db.commit()
                 raise ApiError(403, "NO_ACCESS", "收件人已无权查看该内容，重试已取消。")
-        if channel is None or channel.kind != "in_app":
+        queued_external = channel is None or channel.kind != "in_app"
+        if queued_external:
             if channel is None or not channel.enabled or not channel.approved or not runtime_policy.external_delivery_status(db)["enabled"]:
                 raise ApiError(409, "CHANNEL_NOT_APPROVED", "外部渠道未启用、未审批或未开启外部投递；未执行重试。")
             delivery.state = "pending"
             delivery.next_attempt_at = now
             delivery.last_error = None
-            delivery.attempt_count = int(delivery.attempt_count or 0) + 1
-            db.add(DeliveryReceipt(delivery_id=delivery.id, state="pending", receipt={"mock": True, "retriedBy": user.id, "note": "本地环境不发起真实外部请求"}))
+            db.add(DeliveryReceipt(
+                delivery_id=delivery.id, state="pending",
+                receipt={"channel": str(channel.kind or ""), "queued": True, "retriedBy": user.id},
+            ))
         else:
             delivery.state = "delivered"
             delivery.delivered_at = now
@@ -738,7 +774,13 @@ def retry_delivery(
                 )
         audit_event(
             db, request, user, "delivery.retry", "delivery", delivery.id, scope_id=channel.scope_id if channel else None,
-            diff={"previousState": previous_state, "state": delivery.state, "attemptCount": delivery.attempt_count, "mock": True},
+            diff={
+                "previousState": previous_state,
+                "state": delivery.state,
+                "attemptCount": delivery.attempt_count,
+                "queued": queued_external,
+                "mock": not queued_external,
+            },
         )
         db.commit()
         out = delivery_dict(db, delivery, redact_content=not is_recipient)
