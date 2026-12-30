@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "description": "任务书四类内容频道的可编辑模板。渠道树、词表、关注公司/产品/地区由管理员维护；查询模板把关键词转换为标准 RSS/JSON API 地址后按来源导入或交给实时爬取脚本。",
+  "channels": {
+    "ai_dev": {
+      "label": "人工智能与开发工具",
+      "subcategories": ["models", "agents", "multimodal", "frameworks", "opensource", "evals", "research", "engineering", "news", "community", "hardware"],
+      "featuredSourceIds": [
+        "openai-news", "google-deepmind-blog", "google-ai-blog", "huggingface-blog",
+        "arxiv-cs-ai", "arxiv-cs-cl", "arxiv-cs-lg", "arxiv-cs-cv", "hf-daily-papers",
+        "github-vllm-releases", "github-transformers-releases", "github-search-llm",
+        "github-search-agents", "hn-ai-stories", "simonwillison", "latent-space"
+      ],
+      "queryTemplates": [
+        {
+          "name": "GitHub 新近高星开源项目",
+          "provider": "json_api",
+          "urlTemplate": "https://api.github.com/search/repositories?q={query}+stars:%3E500&sort=updated&order=desc&per_page=10",
+          "rights": "excerpt",
+          "scheduleSeconds": 3600,
+          "note": "GitHub Search API 未认证约 10 次/分钟；关注仓库发布优先用 Releases Atom。"
+        },
+        {
+          "name": "Hacker News 关键词讨论",
+          "provider": "json_api",
+          "urlTemplate": "https://hn.algolia.com/api/v1/search_by_date?tags=story&query={query}&hitsPerPage=30",
+          "rights": "link_only",
+          "scheduleSeconds": 900
+        }
+      ]
+    },
+    "hardtech": {
+      "label": "硬科技与前沿科学",
+      "subcategories": ["robotics", "chips", "quantum", "energy", "aerospace", "biotech", "science"],
+      "featuredSourceIds": [
+        "ieee-robotics", "robot-report", "arxiv-cs-ro", "semiengineering", "eetimes",
+        "tomshardware", "arxiv-cs-ar", "quantum-computing-report", "arxiv-quant-ph",
+        "quanta", "phys-org", "nature", "nature-biotech", "cleantechnica", "electrek",
+        "nasa", "spacenews", "stat-biotech", "endpoints", "arxiv-q-bio"
+      ],
+      "queryTemplates": [
+        {
+          "name": "arXiv 机器人/具身智能",
+          "provider": "rss",
+          "urlTemplate": "https://export.arxiv.org/api/query?search_query=cat:cs.RO&sortBy=submittedDate&sortOrder=descending&max_results=30",
+          "rights": "excerpt",
+          "scheduleSeconds": 3600,
+          "note": "同机每 3 秒最多 1 次请求、单连接；实时爬取脚本已内置域名限速。"
+        },
+        {
+          "name": "行业新闻发现（按关键词）",
+          "provider": "rss",
+          "urlTemplate": "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en",
+          "rights": "link_only",
+          "scheduleSeconds": 3600,
+          "note": "仅作发现线索并回溯原发布者；遵守聚合来源条款。"
+        }
+      ]
+    },
+    "product_business": {
+      "label": "产品与商业",
+      "subcategories": ["product", "pricing", "funding", "partnerships", "ma", "strategy", "hiring", "business"],
+      "featuredSourceIds": [
+        "product-hunt", "crunchbase-news", "techcrunch-venture", "eu-startups",
+        "the-decoder", "semafor", "pr-newswire", "remoteok", "remotive", "arbeitnow",
+        "greenhouse-anthropic", "openai-pricing", "anthropic-pricing", "36kr"
+      ],
+      "queryTemplates": [
+        {
+          "name": "Google News 融资/并购关键词",
+          "provider": "rss",
+          "urlTemplate": "https://news.google.com/rss/search?q={query}+(funding+OR+acquisition+OR+partnership)&hl=en-US&gl=US&ceid=US:en",
+          "rights": "link_only",
+          "scheduleSeconds": 3600,
+          "note": "区分已公告与传闻：优先公司公告/监管披露/PR Newswire 原文。"
+        },
+        {
+          "name": "Greenhouse 公开招聘板",
+          "provider": "json_api",
+          "urlTemplate": "https://boards-api.greenhouse.io/v1/boards/{company_token}/jobs",
+          "rights": "link_only",
+          "scheduleSeconds": 21600,
+          "note": "仅使用公司公开职位板；不采集候选人数据、不绕过登录。"
+        }
+      ]
+    },
+    "my_industry": {
+      "label": "我的行业（可编辑模板）",
+      "subcategories": ["custom", "policy", "robotics", "semiconductor", "quantum", "energy", "aerospace", "biotech"],
+      "editableFields": [
+        {"key": "industry", "label": "行业名称", "example": "人形机器人"},
+        {"key": "keywords", "label": "包含词", "example": ["人形机器人", "具身智能", "harmonic drive"]},
+        {"key": "excludeKeywords", "label": "排除词", "example": ["招聘广告", "课程推广"]},
+        {"key": "companies", "label": "关注公司", "example": ["公司A", "公司B"]},
+        {"key": "products", "label": "关注产品", "example": ["产品X"]},
+        {"key": "regions", "label": "地区", "example": ["CN", "US", "EU"]},
+        {"key": "languages", "label": "语言", "example": ["zh-CN", "en"]}
+      ],
+      "queryTemplates": [
+        {
+          "name": "Google News 行业关键词",
+          "provider": "rss",
+          "urlTemplate": "https://news.google.com/rss/search?q={query}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+          "rights": "link_only",
+          "scheduleSeconds": 3600
+        },
+        {
+          "name": "arXiv 全字段关键词",
+          "provider": "rss",
+          "urlTemplate": "https://export.arxiv.org/api/query?search_query=all:%22{query}%22&sortBy=submittedDate&sortOrder=descending&max_results=30",
+          "rights": "excerpt",
+          "scheduleSeconds": 3600
+        },
+        {
+          "name": "GitHub 主题/关键词仓库",
+          "provider": "json_api",
+          "urlTemplate": "https://api.github.com/search/repositories?q={query}+stars:%3E100&sort=updated&order=desc&per_page=10",
+          "rights": "excerpt",
+          "scheduleSeconds": 3600
+        },
+        {
+          "name": "Hacker News 关键词",
+          "provider": "json_api",
+          "urlTemplate": "https://hn.algolia.com/api/v1/search_by_date?tags=story&query={query}&hitsPerPage=30",
+          "rights": "link_only",
+          "scheduleSeconds": 900
+        }
+      ],
+      "starterKeywordPacks": {
+        "robotics": ["humanoid robot", "embodied AI", "actuator", "robotics funding"],
+        "semiconductor": ["advanced packaging", "HBM", "chiplet", "EUV", "semiconductor export control"],
+        "quantum": ["quantum error correction", "logical qubit", "quantum advantage"],
+        "energy": ["solid-state battery", "grid storage", "nuclear SMR", "perovskite solar"],
+        "aerospace": ["reusable rocket", "satellite constellation", "deep space"],
+        "biotech": ["AI drug discovery", "cell therapy", "clinical trial", "gene editing"]
+      }
+    }
+  }
+}

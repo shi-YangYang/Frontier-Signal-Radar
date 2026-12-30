@@ -4,7 +4,7 @@
 
 ## 1. 结论摘要
 
-1. **默认首选的 17 个来源已完成实测并写入 `packages/sources/catalog.json`**，覆盖官方实验室博客、论文、开源仓库发布、技术媒体、社区讨论与中文科技媒体；其中 RSS/Atom 与 JSON API 可直接由现有 `rss` / `json_api` 适配器解析。
+1. **四类内容频道共 78 个来源已写入 `packages/sources/catalog.json`，其中 69 个默认来源完成实测并推荐启用**（`ai_dev` 34/默认 27、`hardtech` 20/20、`product_business` 15/13、`industry` 9/9）；覆盖官方实验室博客、论文、开源仓库发布、机器人/芯片/量子/能源/航天/生物、融资/并购/招聘/产品发布与行业政策。RSS/Atom 与 JSON API 可直接由现有 `rss` / `json_api` 适配器解析；9 个 `web_diff` 来源（官方定价页/无 RSS 实验室/机器之心/36氪）默认关闭，需条款确认。
 2. **不能用 RSS 的来源不要硬凑**：Anthropic、Meta AI（其 `/blog/rss/` 实测 400）、Mistral、xAI、机器之心（`/rss` 返回 HTML）、36氪（`/feed` 返回 HTML）均为页面型来源，需确认条款后使用 `web_diff`（默认 `link_only`、默认不导入）；机器之心/36氪实测非有效订阅源。
 3. **高摩擦/受限来源走授权接入**：Reddit 未授权 JSON 被 403、RSS 404，需要 OAuth Data API 与批准的 User-Agent；X 只能走官方付费/授权 API 或获批供应商；GitHub Trending 无官方 API，改为 Releases Atom/API + 授权仓库清单，不抓取 Trending 页面；SEC EDGAR 需要声明联系邮箱的 User-Agent，否则 403。
 4. **许可与证据边界必须先于采集**：arXiv 元数据 CC0、全文仅个人/研究用途并鼓励链接原文；媒体/社区默认 `link_only` 或 `excerpt`，不得存储/再分发全文或用于未经许可的模型训练/外发；`link_only` 内容不进入摘要、向量、模型输入与导出正文。
@@ -85,21 +85,23 @@
 
 ## 4. 落地方式（本仓库已实现）
 
-1. **来源目录**：`packages/sources/catalog.json`（24 个来源：17 个默认验证源 + 7 个需授权 web_diff 源；字段含 provider/url/rights/周期/语言/验证状态/备注）。
+1. **来源目录**：`packages/sources/catalog.json`（78 个来源：69 个默认验证源 + 9 个需授权 web_diff 源；字段含 `channel`/`subcategory`/provider/url/rights/周期/语言/验证状态/备注；支持 `extraAllowlistHosts`、`maxBytes`）。
 2. **导入脚本**（不触发网络抓取，幂等）：
    ```bash
    .venv/bin/python scripts/import_source_catalog.py --list
    .venv/bin/python scripts/import_source_catalog.py --scope-id company --dry-run
    .venv/bin/python scripts/import_source_catalog.py --scope-id company
+   .venv/bin/python scripts/import_source_catalog.py --scope-id company --channel hardtech
    .venv/bin/python scripts/import_source_catalog.py --scope-id company --include-web --ids anthropic-news
    ```
    导入后按脚本输出的域名设置 `FSR_ALLOWED_OUTBOUND_HOSTS`（逗号分隔，只列获批主机）；默认空值表示禁止外网采集。
 3. **适配器能力**：
-   - `rss`：RSS 2.0 + Atom（含《feed》嵌套条目、GitHub/arXiv Atom、`link rel=alternate`、日期/内容/作者提取）；只允许白名单主机、最多 3 次白名单内重定向、禁内网/元数据地址、响应体上限 2MB。
-   - `json_api`：通用 `items` / 列表、`hits`（HN）、`results`；已适配 HF Daily Papers 的 `paper` 包装与 HN 的 `objectID/created_at_i`。
+   - `rss`：RSS 2.0、RSS 1.0/RDF（Nature 系列）、Atom（arXiv/GitHub/Product Hunt，修复了空 XML 元素布尔判断导致标题丢失的问题）；只允许白名单主机、最多 5 次白名单内重定向、禁内网/元数据地址、响应体上限默认 2MB（可按来源 `maxBytes` 配置，如 Arbeitnow 6MB）；瞬时网络错误 3 次尝试。
+   - `json_api`：通用 `items` / `jobs` / `hits`（HN）/ `results` / `data` / 列表；已适配 HF Daily Papers 的 `paper` 包装、HN `objectID/created_at_i`、GitHub Search（`full_name/html_url/stars`）、Greenhouse/Ashby/Remotive 的 `jobs`、Arbeitnow 的 `data` 与整数时间戳；HTML 描述自动去标签。
    - `web_diff`：需显式白名单 + 授权；按行差异仅保留变化行，默认 `link_only`。
    - `manual`：员工提交链接/理由，进入查重与审核。
-4. **未接入（明确不伪造）**：Reddit OAuth、X 官方 API、GitHub 认证 GraphQL、OpenAlex 专用字段映射、企业付费数据源、PDF 全文抓取与向量化——需部署方提供授权/密钥/字段合同后按 Spec 迭代接入。
+4. **实时爬取脚本**：`scripts/live_crawl.py`（见第 7 节）支持按频道/ID 并发抓取、浏览器请求头配置与自定义请求头、域名限速、重试与 `--ingest` 入库；仅用于公开/已授权来源，不绕过登录/验证码/付费墙。
+5. **未接入（明确不伪造）**：Reddit OAuth、X 官方 API、GitHub 认证 GraphQL、OpenAlex 专用字段映射、企业付费数据源、PDF 全文抓取与向量化——需部署方提供授权/密钥/字段合同后按 Spec 迭代接入。
 
 ## 5. 实测采集链路
 
@@ -111,4 +113,81 @@
 - `collect.preview_source('rss', 'https://www.qbitai.com/feed')` → 10 条中文标题与链接正常；
 - Google AI RSS 在 httpx 下发生重定向；已实现白名单内重定向跟随，需在目标网络复测；Google DeepMind 等其余源按目录导入后再由 worker 首次试取确认。
 
-> 采集默认 `suppress_delivery=true`，首轮/回补不触发通知；首次放入目录后先在运行中心或 `/sources/preview` 试取确认，再设置为 active 并按规则投递。
+> 采集默认 `suppress_delivery=true`，首轮/回补不触发通知；首次放入目录后先在运行中心或 `/sources/preview` 试取确认，再设置为 active 并按规则投递。Google AI RSS 在部分网络下出现重定向/TLS 超时，采集器已实现白名单内安全重定向与瞬时失败重试。
+
+## 6. 按任务书四类频道的扩展调研（2026-12-30 第二轮）
+
+### 6.1 人工智能与开发工具（`ai_dev`，34 个来源 / 默认 27）
+
+| 子类 | 新增已验证来源 | 接入 | 说明 |
+| --- | --- | --- | --- |
+| 模型/实验室 | OpenAI News、Google DeepMind、Google AI、NVIDIA、Hugging Face Blog、Anthropic News/Engineering、Meta AI、Mistral、xAI | RSS / web_diff | 官方 RSS 优先；无 RSS 的官方页 `web_diff` 默认关闭，需条款确认 |
+| 论文与研究 | arXiv cs.AI / cs.CL / cs.LG / cs.CV、HF Daily Papers | Atom / JSON API | arXiv 元数据 CC0、每 3 秒≤1 请求、单连接；全文不存储/不再分发 |
+| 开源与工程 | GitHub Releases Atom（vLLM、Transformers、PyTorch、Ollama、LangChain）、GitHub Search API（LLM / AI Agents topics） | Atom / JSON API | Releases Atom 无 REST 配额；Search API 未认证约 10 次/分钟、REST 60 次/小时，脚本内置域名限速 |
+| 评测/定价 | OpenAI Pricing、Anthropic Pricing（`web_diff`，默认关闭） | web_diff | 价格差异需匹配套餐/单位/地区/币种/计费周期；页面改版转人工 |
+| 社区/媒体/中文 | Hacker News Algolia、Simon Willison、Latent Space、Import AI、Interconnects、TechCrunch AI、The Verge AI、MIT TR AI、Google News AI、量子位、IT之家、机器之心、36氪 | RSS / JSON API / web_diff | HN/Google News link_only；机器之心/36氪非 RSS；量子位需浏览器 UA（已内置） |
+
+> 评测榜单（LMArena、Artificial Analysis 等）页面多含动态渲染/反爬，暂未纳入默认目录；需要时按 `web_diff` 逐站确认条款后再接入。GitHub Trending 无官方 API，使用 Releases Atom + Search API 替代。
+
+### 6.2 硬科技与前沿科学（`hardtech`，20 个来源 / 默认 20）
+
+| 子类 | 新增已验证来源 | 接入 |
+| --- | --- | --- |
+| 机器人与具身智能 | IEEE Spectrum Robotics、The Robot Report、arXiv cs.RO | RSS / Atom |
+| 芯片与半导体 | Semiconductor Engineering、EE Times、Tom’s Hardware、arXiv cs.AR、NVIDIA Blog | RSS / Atom |
+| 量子计算 | Quantum Computing Report、arXiv quant-ph、Quanta Magazine | RSS / Atom |
+| 能源与新能源 | CleanTechnica、Electrek | RSS |
+| 航天 | NASA News、SpaceNews | RSS |
+| 生物科技 | Nature Biotechnology、STAT Biotech、Endpoints News、arXiv q-bio | RSS（Nature 为 RSS 1.0/RDF） |
+| 综合科学 | Nature、Phys.org、Quanta Magazine | RSS（Nature 为 RDF） |
+
+实测说明：Nature 的 `nature.rss` 与 `nature-biotech` 使用 RSS 1.0 RDF，已修复解析；`nbt.rss` 会 303 跳转到 `idp.nature.com`（设置/读取 cookie 后返回 200），目录通过 `extraAllowlistHosts` 显式允许该主机并输出到 allowlist 提示，部署方可自行决定是否放行。Fierce Biotech 实测 403、Canary Media/NIH/ESA 旧 feed 404 未纳入。
+
+### 6.3 产品与商业（`product_business`，15 个来源 / 默认 13）
+
+| 子类 | 新增已验证来源 | 接入 |
+| --- | --- | --- |
+| 产品发布 | Product Hunt、The Decoder、GeekWire、PR Newswire | RSS / Atom（PR Newswire 为官方公告源，优先作为公告一手证据） |
+| 定价 | OpenAI Pricing、Anthropic Pricing（默认关闭）、Product Hunt | web_diff / Atom |
+| 融资与并购 | Crunchbase News、TechCrunch Venture、EU-Startups、Semafor | RSS |
+| 招聘变化 | Remote OK API、Remotive API、Arbeitnow API、Greenhouse Anthropic 公开招聘板 | JSON API（公开岗位；仅聚合招聘信号，不抓简历/不绕登录） |
+| 中文商业 | 36氪（web_diff 默认关闭）、TechCrunch/量子位等中文来源 | web_diff / RSS |
+
+说明：Business Wire 返回 403、VentureBeat 返回 429、Lever Figma 404，未纳入默认；Ashby OpenAPI 返回 14MB 大响应，当前默认 2MB 上限下不纳入（可按来源配置 `maxBytes` 后启用）；SEC EDGAR 需要声明联系邮箱的合规 User-Agent（当前 403），建议部署方配置专用 contact UA 后作为公告披露源接入。融资/并购区分“公告一手来源 / 媒体报道 / 传闻”，默认使用 link_only/excerpt 并保留原始币种与公告日。
+
+### 6.4 我的行业与政策模板（`industry`，9 个来源 + 模板）
+
+- 已实测可用：Google News 六个行业查询 RSS（robotics / semiconductor / quantum / energy / aerospace / biotech，`link_only`，100 条/查询）、NSF News、U.S. DOE News、EU Digital Strategy RSS。
+- `packages/sources/industry-templates.json` 提供可编辑的渠道树、子类、关键词包（机器人/半导体/量子/能源/航天/生物）与查询模板（Google News、arXiv、GitHub Search、HN Algolia），支持把 `{query}` 替换为“我的行业”关键词/关注公司/产品后生成来源 URL；管理员可在部署后按公司业务维护词表与排除词，不预设公司所属行业。
+- 政策/监管：EU Digital Strategy、NSF、DOE 实测 200；其他监管站点（如 SEC、国内部委）需按其访问政策/授权接入，不通过伪造登录态绕过。
+
+## 7. 浏览器请求头与实时爬取脚本
+
+- **请求头策略**（`collect.build_request_headers`）：内置 Chrome-macOS / Chrome-Windows / Safari / Firefox 浏览器配置（User-Agent、`Accept`、`Accept-Language`、`Sec-Fetch-*`、`Referer`、条件缓存头），默认按 URL 稳定哈希在 `rotate` 模式选择配置；可传 `profile` 或自定义 `headers`（JSON），但禁止覆盖 `Host` / `Authorization` / `Cookie` / `Content-Length` / `Transfer-Encoding`，避免凭据泄漏与主机欺骗。
+- **协议/安全边界**：仅 http/https、仅 `FSR_ALLOWED_OUTBOUND_HOSTS` 白名单、禁止内网/回环/链路本地/元数据地址、最多 5 次白名单内重定向、响应体上限（默认 2MB，可按来源配置）、超时与 429/5xx/网络错误重试（3 次尝试、退避）。
+- **实时脚本** `scripts/live_crawl.py`：
+  ```bash
+  # 实时预览硬科技频道（不写库，自动把目录域名加入本次放行，仅用于公开源验证）
+  .venv/bin/python scripts/live_crawl.py --channel hardtech --allow-catalog-hosts
+  # 指定来源并按浏览器头抓取
+  .venv/bin/python scripts/live_crawl.py --ids openai-news,arxiv-cs-ai,hf-daily-papers,hn-ai-stories --allow-catalog-hosts
+  # 自定义请求头（不覆盖敏感头）
+  .venv/bin/python scripts/live_crawl.py --ids nature --allow-catalog-hosts \
+    --headers '{"Referer":"https://www.nature.com/","Accept-Language":"en-US,en;q=0.9"}'
+  # 实时抓取并写入指定 scope（历史导入 suppress_delivery=true，不触发通知）
+  FSR_DATABASE_URL=sqlite:///./data/fsr.sqlite3 \
+    .venv/bin/python scripts/live_crawl.py --ingest --scope-id company --channel ai_dev --allow-catalog-hosts
+  ```
+- 脚本内置域名限速：`export.arxiv.org` 3.5s/请求、`api.github.com` 1.2s/请求、`nature.com` 1s/请求、`hn.algolia.com` 0.5s/请求；并发默认 4（可 `--workers` 1–8）。`--ingest` 先导入目录来源，再逐源 `fetch_text` → 解析 → `ingest_items(historical=True, suppress_delivery=True)`，不产生通知/投递。
+- **实测结果（2026-12-30）**：
+  - 硬科技频道前 12 个实时抓取：9 成功（IEEE Robotics 30 条、Robot Report 15 条、EE Times 10 条、Tom’s Hardware 50 条、Quantum Computing Report 10 条、arXiv quant-ph 30 条、Quanta 5 条、Phys.org 30 条、Nature 75 条），3 个在并发下遇瞬时 TLS EOF（arXiv cs.RO、arXiv cs.AR、SemiEngineering）；采集器已增加 3 次尝试与退避，单源重试实测可成功。
+  - 额外实测通过：Nature RSS 1.0（75 条）、GitHub Search（10 条）、Remotive（10 条）、Remote OK（100 条）、Greenhouse Anthropic（735 条）、arXiv cs.RO（5 条）、Arbeitnow（大响应 & 6MB 上限配置）等。
+  - 解析器测试覆盖 RSS 1.0/Atom/GitHub Search/Greenhouse/Arbeitnow/浏览器请求头与敏感头过滤。
+
+## 8. 接入建议与注意事项
+
+1. **优先级**：官方公告/研究元数据/Release Notes 作为一手证据；媒体与社区默认 `link_only` 或 `excerpt`，只作发现与补充；AI 生成摘要不得把 `link_only` 或未核实传闻写成事实。
+2. **许可**：只保存允许的元数据/摘要/链接；`link_only` 不进入摘要、向量、模型输入与导出正文；全文导出需 `licensed_full` 或明确授权。arXiv 服从其 API 使用条款；期刊/媒体/招聘 API 遵守各自 Terms 与署名/链接要求。
+3. **反滥用边界**：不绕过登录、验证码、付费墙、Cloudflare/风控；不伪造登录 Cookie；浏览器请求头仅用于正常公开内容访问；遇到 403/429 应退避、停用或申请授权，而不是不断升级绕过。仓库中的“伪造请求头”仅限常见 User-Agent/Accept/Referer 配置，不含鉴权凭证伪造。
+4. **发现到生产**：先 `live_crawl --ids <id> --allow-catalog-hosts` 试取确认，再 `import_source_catalog --channel ...` 写入 DB、配置 `FSR_ALLOWED_OUTBOUND_HOSTS` 白名单；首轮/回补默认抑制通知，交管理员确认后再启用规则。
+5. **仍未覆盖**：Reddit OAuth、X 官方 API、GitHub 认证 GraphQL、OpenAlex 专用字段、付费融资/招聘数据源、企业官网价格页批量差异与 PDF 全文/向量化；需后续授权与适配器开发。

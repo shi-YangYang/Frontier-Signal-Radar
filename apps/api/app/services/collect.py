@@ -38,6 +38,11 @@ def canonical_url(url: str) -> str:
 def _parse_date(value: Optional[str]) -> Optional[datetime]:
     if not value:
         return None
+    if isinstance(value, (int, float)):
+        try:
+            return datetime.fromtimestamp(float(value), tz=timezone.utc)
+        except Exception:
+            return None
     text = value.strip()
     try:
         from email.utils import parsedate_to_datetime
@@ -65,13 +70,25 @@ def parse_rss(xml_text: str, base_url: str = "") -> list[dict]:
         child = node.find(tag)
         return (child.text or "").strip() if child is not None and child.text else ""
 
-    # RSS 2.0
-    for item in root.findall(".//item"):
-        title = text_of(item, "title") or "无标题"
-        link = text_of(item, "link")
-        guid = text_of(item, "guid") or link or title
-        description = text_of(item, "description")
-        published = text_of(item, "pubDate") or text_of(item, "published")
+    # RSS 2.0 / RSS 1.0 (RDF) — match by local name so RDF namespaces work.
+    rss_items = [node for node in root.iter() if str(node.tag).rsplit("}", 1)[-1] == "item"]
+    for item in rss_items:
+        children: dict = {}
+        for child in list(item):
+            children.setdefault(str(child.tag).rsplit("}", 1)[-1], child)
+
+        def child_text(*names: str) -> str:
+            for name in names:
+                node = children.get(name)
+                if node is not None and node.text:
+                    return node.text.strip()
+            return ""
+
+        title = child_text("title") or "无标题"
+        link = child_text("link")
+        guid = child_text("guid") or link or title
+        description = child_text("description", "encoded", "summary")
+        published = child_text("pubDate", "date", "published")
         items.append({
             "externalId": guid,
             "title": title,
@@ -128,7 +145,7 @@ def parse_json_api(text: str) -> list[dict]:
     except Exception as exc:
         raise CollectError("JSON API 内容无法解析。") from exc
     if isinstance(payload, dict):
-        rows = payload.get("items") or payload.get("hits") or payload.get("results") or payload.get("data")
+        rows = payload.get("items") or payload.get("hits") or payload.get("results") or payload.get("data") or payload.get("jobs")
     else:
         rows = payload
     if not isinstance(rows, list):
@@ -137,21 +154,43 @@ def parse_json_api(text: str) -> list[dict]:
     for row in rows:
         if not isinstance(row, dict):
             continue
+        # Skip metadata-only entries (e.g. RemoteOK's first legal notice row).
+        if not any(row.get(k) for k in ("title", "position", "full_name", "headline", "paper", "id")):
+            continue
         # Hugging Face Daily Papers wrap each entry in {"paper": {...}}.
         paper = row.get("paper") if isinstance(row.get("paper"), dict) else None
         source_row = paper or row
-        title = str(source_row.get("title") or row.get("title") or row.get("headline") or "无标题")
-        external_id = str(source_row.get("id") or row.get("id") or row.get("objectID") or row.get("externalId") or row.get("url") or title)
-        url = str(source_row.get("url") or row.get("url") or row.get("link") or "")
+        title = str(
+            source_row.get("title") or row.get("title") or row.get("position") or row.get("full_name")
+            or row.get("headline") or "无标题"
+        )
+        external_id = str(
+            source_row.get("id") or row.get("id") or row.get("objectID") or row.get("externalId")
+            or row.get("full_name") or row.get("url") or title
+        )
+        url = str(
+            source_row.get("url") or row.get("url") or row.get("link") or row.get("html_url")
+            or row.get("absolute_url") or row.get("jobUrl") or ""
+        )
         if paper is not None and paper.get("id"):
             url = url or f"https://huggingface.co/papers/{paper['id']}"
-        content = str(
+        content = (
             source_row.get("summary") or source_row.get("content") or source_row.get("abstract")
-            or row.get("story_text") or row.get("summary") or row.get("content") or ""
+            or row.get("story_text") or row.get("summary") or row.get("content") or row.get("description")
+            or row.get("descriptionHtml") or row.get("description_html") or row.get("content_html") or ""
         )
+        if isinstance(content, dict) or isinstance(content, list):
+            content = str(content)
+        content = re.sub(r"<[^>]+>", " ", str(content))
+        content = re.sub(r"\s+", " ", content).strip()
+        if row.get("full_name"):
+            stars = row.get("stargazers_count")
+            language = row.get("language")
+            content = f"{content} [{language or 'unknown'}; stars={stars if stars is not None else '?'}]".strip()
         published_raw = (
             source_row.get("publishedAt") or source_row.get("published_at") or source_row.get("published")
-            or row.get("publishedAt") or row.get("published_at") or row.get("date") or row.get("created_at")
+            or row.get("publishedAt") or row.get("published_at") or row.get("date") or row.get("published_date")
+            or row.get("updated_at") or row.get("updatedAt") or row.get("pushed_at") or row.get("created_at")
         )
         published_at = _parse_date(published_raw)
         if published_at is None and isinstance(row.get("created_at_i"), (int, float)):
@@ -243,33 +282,131 @@ def guard_outbound_url(url: str) -> None:
                 raise CollectError("禁止访问内网或元数据地址。")
 
 
-def fetch_text(url: str, *, timeout: float = 10.0, max_bytes: int = 2_000_000) -> str:
-    import httpx
+BROWSER_PROFILES = {
+    "chrome-mac": {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "sec-ch-ua": '"Chromium";v="131", "Not_A Brand";v="24"',
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-platform": '"macOS"',
+    },
+    "chrome-win": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "sec-ch-ua": '"Chromium";v="131", "Not_A Brand";v="24"',
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-platform": '"Windows"',
+    },
+    "firefox": {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
+    },
+    "safari": {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+    },
+}
+PROFILE_NAMES = ["chrome-mac", "chrome-win", "firefox", "safari"]
+FORBIDDEN_CUSTOM_HEADERS = {"host", "authorization", "cookie", "content-length", "transfer-encoding"}
 
-    current = url
-    headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; FrontierSignalRadar/0.1; +self-hosted-monitor)",
-        "Accept": "application/rss+xml, application/atom+xml, application/json, application/xml, text/xml, */*",
+
+def build_request_headers(
+    url: str,
+    *,
+    headers: Optional[dict] = None,
+    profile: Optional[str] = None,
+    attempt: int = 0,
+    referer: Optional[str] = None,
+) -> dict:
+    """Build browser-like request headers; custom headers cannot override auth/cookie/host."""
+    parsed = urlparse(url)
+    if profile in BROWSER_PROFILES:
+        chosen = profile
+    elif profile == "rotate" or profile is None:
+        digest = int(hashlib.sha256(url.encode()).hexdigest()[:8], 16)
+        chosen = PROFILE_NAMES[(digest + attempt) % len(PROFILE_NAMES)]
+    else:
+        chosen = "chrome-mac"
+    result = {
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8,en-US;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin" if referer else "none",
+        "Upgrade-Insecure-Requests": "1",
+        "Referer": referer or f"{parsed.scheme}://{parsed.netloc}/",
     }
-    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-        for _ in range(4):
-            guard_outbound_url(current)
-            resp = client.get(current, headers=headers)
-            if resp.is_redirect:
-                location = resp.headers.get("location")
-                if not location:
-                    raise CollectError("重定向缺少目标地址。")
-                current = urljoin(current, location)
+    result.update(BROWSER_PROFILES[chosen])
+    for key, value in (headers or {}).items():
+        if not isinstance(key, str) or not isinstance(value, (str, int, float)):
+            continue
+        if key.strip().lower() in FORBIDDEN_CUSTOM_HEADERS:
+            continue
+        result[key.strip()] = str(value)
+    return result
+
+
+def fetch_text(
+    url: str,
+    *,
+    timeout: float = 10.0,
+    max_bytes: int = 2_000_000,
+    headers: Optional[dict] = None,
+    profile: Optional[str] = "rotate",
+) -> str:
+    import httpx
+    import time
+
+    last_error: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            current = url
+            redirects = 0
+            with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+                while redirects < 5:
+                    guard_outbound_url(current)
+                    request_headers = build_request_headers(
+                        current, headers=headers, profile=profile, attempt=attempt + redirects,
+                        referer=url if redirects > 0 else None,
+                    )
+                    resp = client.get(current, headers=request_headers)
+                    if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                        raise httpx.HTTPStatusError("upstream temporary error", request=resp.request, response=resp)
+                    if resp.is_redirect:
+                        location = resp.headers.get("location")
+                        if not location:
+                            raise CollectError("重定向缺少目标地址。")
+                        current = urljoin(current, location)
+                        redirects += 1
+                        continue
+                    resp.raise_for_status()
+                    content = resp.content
+                    if len(content) > max_bytes:
+                        raise CollectError("响应体积超过限制。")
+                    return content.decode(resp.encoding or "utf-8", errors="replace")
+            raise CollectError("重定向次数超过限制。")
+        except httpx.HTTPStatusError as exc:
+            # Retry only transient server statuses; 4xx (except 429) fail fast.
+            if exc.response.status_code not in (429, 500, 502, 503, 504):
+                raise
+            last_error = exc
+            if attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
                 continue
-            resp.raise_for_status()
-            content = resp.content
-            if len(content) > max_bytes:
-                raise CollectError("响应体积超过限制。")
-            return content.decode(resp.encoding or "utf-8", errors="replace")
-    raise CollectError("重定向次数超过限制。")
+            raise
+        except (httpx.TransportError, httpx.TimeoutException) as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            raise
+    if isinstance(last_error, httpx.HTTPStatusError):
+        raise last_error
+    raise CollectError("抓取失败。") from last_error
 
 
-def preview_source(provider: str, url: str, *, sample: Optional[str] = None, fallback: Optional[str] = None) -> dict:
+def preview_source(
+    provider: str, url: str, *, sample: Optional[str] = None, fallback: Optional[str] = None,
+    headers: Optional[dict] = None, profile: Optional[str] = "rotate", max_bytes: int = 2_000_000,
+) -> dict:
     """Dry-run preview: parses up to 3 items and never writes state."""
     if provider == "manual":
         raw_items = [{"externalId": url, "title": url, "url": url, "content": sample or ""}]
@@ -277,10 +414,10 @@ def preview_source(provider: str, url: str, *, sample: Optional[str] = None, fal
         text = sample
         if text is None:
             if provider == "web_diff":
-                text = fallback if fallback is not None else fetch_text(url)
+                text = fallback if fallback is not None else fetch_text(url, headers=headers, profile=profile, max_bytes=max_bytes)
                 raw_items = parse_web_diff(fallback or "", text, url)
             else:
-                text = fetch_text(url)
+                text = fetch_text(url, headers=headers, profile=profile, max_bytes=max_bytes)
                 raw_items = parse_rss(text, url) if provider == "rss" else parse_json_api(text)
         else:
             if provider == "rss":

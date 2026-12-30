@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（78 项）、前端 typecheck/build、空 SQLite 库 Alembic 升级与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（79 项）、前端 typecheck/build、空 SQLite 库 Alembic 升级与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
 
 ## 1. 前置条件
 

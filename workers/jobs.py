@@ -154,14 +154,14 @@ def _fetch_source_items(source: Source, now: datetime) -> Tuple[List[Dict[str, A
         return [], 0, first_poll, None
     if provider == "web_diff":
         previous = str(config.get("lastSnapshot") or "")
-        text = collect.fetch_text(source.url)
+        text = collect.fetch_text(source.url, headers=config.get("headers"), profile=config.get("headerProfile") or "rotate", max_bytes=int(config.get("maxBytes") or 2_000_000))
         raw_items = collect.parse_web_diff(previous, text, source.url)
         new_snapshot = text[:500_000]
     elif provider == "rss":
-        text = collect.fetch_text(source.url)
+        text = collect.fetch_text(source.url, headers=config.get("headers"), profile=config.get("headerProfile") or "rotate", max_bytes=int(config.get("maxBytes") or 2_000_000))
         raw_items = collect.parse_rss(text, source.url)
     elif provider == "json_api":
-        text = collect.fetch_text(source.url)
+        text = collect.fetch_text(source.url, headers=config.get("headers"), profile=config.get("headerProfile") or "rotate", max_bytes=int(config.get("maxBytes") or 2_000_000))
         raw_items = collect.parse_json_api(text)
     else:
         raise collect.CollectError("不支持的来源类型。")

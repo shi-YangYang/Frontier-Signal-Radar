@@ -137,8 +137,21 @@ def preview_source_endpoint(request: Request, payload: dict = Body(default={}), 
         raise validation_error("sample", "sample 必须是字符串。", "type_error")
     if fallback is not None and not isinstance(fallback, str):
         raise validation_error("fallback", "fallback 必须是字符串。", "type_error")
+    request_headers = data.get("headers")
+    if request_headers is not None and not isinstance(request_headers, dict):
+        raise validation_error("headers", "headers 必须是对象。", "type_error")
+    profile = data.get("headerProfile") or data.get("header_profile")
+    if profile is not None and not isinstance(profile, str):
+        raise validation_error("headerProfile", "headerProfile 必须是字符串。", "type_error")
+    max_bytes = data.get("maxBytes", data.get("max_bytes", 2_000_000))
+    if not isinstance(max_bytes, int) or max_bytes < 1_000 or max_bytes > 50_000_000:
+        raise validation_error("maxBytes", "maxBytes 必须是 1000-50000000 的整数。", "range")
     try:
-        result = collect.preview_source(provider, url, sample=sample, fallback=fallback)
+        result = collect.preview_source(
+            provider, url, sample=sample, fallback=fallback,
+            headers=request_headers, profile=profile or "rotate",
+            max_bytes=max_bytes,
+        )
     except collect.CollectError as exc:
         raise ApiError(422, "PREVIEW_FAILED", str(exc))
     result["dryRun"] = True

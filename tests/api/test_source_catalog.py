@@ -22,28 +22,81 @@ def test_json_api_shapes_hf_and_hn():
     assert rows[0]["externalId"] == "123" and rows[0]["url"] == "https://example.com/a"
     assert rows[0]["publishedAt"] is not None
 
+    github = json.dumps({"items": [{
+        "id": 1, "full_name": "org/repo", "html_url": "https://github.com/org/repo",
+        "description": "Agent framework", "language": "Python", "stargazers_count": 1234,
+        "pushed_at": "2026-12-30T01:02:03Z",
+    }]})
+    rows = collect.parse_json_api(github)
+    assert rows[0]["externalId"] == "1" and rows[0]["title"] == "org/repo"
+    assert rows[0]["url"] == "https://github.com/org/repo" and "stars=1234" in rows[0]["content"]
+    jobs = json.dumps({"jobs": [{
+        "id": "j1", "title": "AI Engineer", "absolute_url": "https://boards.example/j1",
+        "updated_at": "2026-12-30T01:02:03Z", "content": "<p>Build <b>agents</b></p>",
+    }]})
+    rows = collect.parse_json_api(jobs)
+    assert rows[0]["title"] == "AI Engineer" and rows[0]["url"] == "https://boards.example/j1"
+    assert "<" not in rows[0]["content"] and "Build" in rows[0]["content"]
+    arbeitnow = json.dumps({"data": [{"title": "ML Ops", "url": "https://example.com/job/1",
+                                      "description": "Work on models", "created_at": 1798630538}]})
+    rows = collect.parse_json_api(arbeitnow)
+    assert rows[0]["publishedAt"] is not None
 
-def test_source_catalog_validation_and_idempotent_import(session):
+
+def test_parser_supports_rss1_and_atom_and_browser_headers():
+    rdf = """<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
+      <item rdf:about="https://example.com/a"><title>RDF Item</title><link>https://example.com/a</link>
+      <description>RDF summary</description><dc:date xmlns:dc="http://purl.org/dc/elements/1.1/">2026-12-30T00:00:00Z</dc:date></item></rdf:RDF>"""
+    rows = collect.parse_rss(rdf)
+    assert rows[0]["title"] == "RDF Item" and rows[0]["url"] == "https://example.com/a"
+    atom = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><title>v1.0.0</title><id>tag:example</id><link rel="alternate" href="https://example.com/release"/>
+      <updated>2026-12-30T00:00:00Z</updated><summary>Release notes</summary></entry></feed>"""
+    rows = collect.parse_rss(atom, "https://example.com")
+    assert rows[0]["title"] == "v1.0.0" and rows[0]["url"] == "https://example.com/release"
+    headers = collect.build_request_headers(
+        "https://example.com/feed", headers={"User-Agent": "CustomUA/1.0", "Authorization": "Bearer leak", "Accept-Language": "en-US"},
+        profile="chrome-mac",
+    )
+    assert headers["User-Agent"] == "CustomUA/1.0" and headers["Accept-Language"] == "en-US"
+    assert "Authorization" not in headers and headers["sec-ch-ua-platform"] == '"macOS"'
+    assert collect.build_request_headers("https://example.com", profile="rotate")["User-Agent"].startswith("Mozilla/5.0")
+
+
+def test_source_catalog_validation_and_idempotent_import(backend, session):
     data = source_catalog.load_catalog()
-    assert data["version"] == 1 and len(data["sources"]) == 24
-    assert len({item["id"] for item in data["sources"]}) == 24
+    total = len(data["sources"])
+    default_count = sum(1 for item in data["sources"] if item.get("defaultEnabled"))
+    optional_count = total - default_count
+    assert data["version"] == 1 and total == 78 and default_count == 69 and optional_count == 9
+    assert len({item["id"] for item in data["sources"]}) == total
     assert all(item["provider"] in {"rss", "json_api", "web_diff", "manual"} for item in data["sources"])
+    assert {item["channel"] for item in data["sources"]} == {"ai_dev", "hardtech", "product_business", "industry"}
+    templates = source_catalog.load_industry_templates()
+    assert set(templates["channels"]) == {"ai_dev", "hardtech", "product_business", "my_industry"}
+    assert all(item["channel"] in templates["channels"] for item in data["sources"])
+    assert any(t.get("urlTemplate", "").startswith("https://news.google.com/rss/") for t in templates["channels"]["my_industry"]["queryTemplates"])
 
     baseline = len(session.scalars(select(Source).where(Source.scope_id == "company")).all())
     dry = source_catalog.import_catalog(session, scope_id="company", dry_run=True)
-    assert dry["imported"] == 17 and dry["skipped"] == 0 and dry["dryRun"] is True
+    assert dry["imported"] == default_count and dry["skipped"] == 0 and dry["dryRun"] is True
     assert len(session.scalars(select(Source).where(Source.scope_id == "company")).all()) == baseline
 
+    hardtech = source_catalog.import_catalog(session, scope_id="company", channels=["hardtech"], dry_run=True)
+    hardtech_count = sum(1 for item in data["sources"] if item.get("defaultEnabled") and item["channel"] == "hardtech")
+    assert hardtech["imported"] == hardtech_count
+
     first = source_catalog.import_catalog(session, scope_id="company")
-    assert first["imported"] == 17 and first["skipped"] == 0
+    assert first["imported"] == default_count and first["skipped"] == 0
     second = source_catalog.import_catalog(session, scope_id="company")
-    assert second["imported"] == 0 and second["skipped"] == 17
+    assert second["imported"] == 0 and second["skipped"] == default_count
     web = source_catalog.import_catalog(session, scope_id="company", include_web=True)
-    assert web["imported"] == 7 and web["skipped"] == 17
+    assert web["imported"] == optional_count and web["skipped"] == default_count
     rows = session.scalars(select(Source).where(Source.scope_id == "company")).all()
-    assert len(rows) == baseline + 24
+    assert len(rows) == baseline + total
     catalog_rows = [row for row in rows if row.config.get("catalogId")]
-    assert len(catalog_rows) == 24
+    assert len(catalog_rows) == total
+    assert {row.config.get("channel") for row in catalog_rows} == {"ai_dev", "hardtech", "product_business", "industry"}
     try:
         source_catalog.import_catalog(session, scope_id="missing-scope")
         assert False, "expected ValueError for missing scope"

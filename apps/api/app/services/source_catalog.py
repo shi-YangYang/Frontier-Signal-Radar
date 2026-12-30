@@ -18,6 +18,15 @@ def catalog_path() -> Path:
     return Path(__file__).resolve().parents[4] / "packages" / "sources" / "catalog.json"
 
 
+def industry_templates_path() -> Path:
+    return Path(__file__).resolve().parents[4] / "packages" / "sources" / "industry-templates.json"
+
+
+def load_industry_templates() -> Dict[str, Any]:
+    with industry_templates_path().open(encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def load_catalog() -> Dict[str, Any]:
     path = catalog_path()
     with path.open(encoding="utf-8") as handle:
@@ -36,6 +45,9 @@ def load_catalog() -> Dict[str, Any]:
             raise ValueError(f"unsupported provider for {item['id']}")
         if item.get("rights") not in ALLOWED_RIGHTS:
             raise ValueError(f"unsupported rights for {item['id']}")
+        channels = data.get("channels") or {}
+        if channels and item.get("channel") not in channels:
+            raise ValueError(f"unsupported channel for {item['id']}")
     return data
 
 
@@ -44,6 +56,7 @@ def import_catalog(
     *,
     scope_id: str,
     include_web: bool = False,
+    channels: Optional[List[str]] = None,
     source_ids: Optional[List[str]] = None,
     dry_run: bool = False,
     schedule_override: Optional[int] = None,
@@ -63,6 +76,8 @@ def import_catalog(
     for item in catalog["sources"]:
         if wanted and item["id"] not in wanted:
             continue
+        if channels and item.get("channel") not in channels:
+            continue
         if not item.get("defaultEnabled", False) and not include_web:
             continue
         if not wanted and item.get("provider") == "web_diff" and not include_web:
@@ -71,6 +86,8 @@ def import_catalog(
         normalized = canonical_url(url)
         host = url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
         hosts.add(host)
+        for extra_host in item.get("extraAllowlistHosts") or []:
+            hosts.add(str(extra_host).lower())
         existing = db.scalar(
             select(Source).where(
                 Source.scope_id == scope_id,
@@ -95,7 +112,13 @@ def import_catalog(
                 rights=rights_override or item["rights"],
                 schedule_seconds=int(schedule_override or item.get("scheduleSeconds") or 3600),
                 state="active",
-                config={"catalogId": item["id"], "catalogVersion": catalog.get("version"), "verifiedAt": catalog.get("checkedAt"), "homepage": item.get("homepage")},
+                config={
+                    "catalogId": item["id"], "catalogVersion": catalog.get("version"),
+                    "verifiedAt": catalog.get("checkedAt"), "homepage": item.get("homepage"),
+                    "channel": item.get("channel"), "subcategory": item.get("subcategory"),
+                    **({"maxBytes": item["maxBytes"]} if item.get("maxBytes") else {}),
+                    **({"headerProfile": item["headerProfile"]} if item.get("headerProfile") else {}),
+                },
                 cursor={},
                 classification="restricted" if scope.kind == "project" else "internal",
             )

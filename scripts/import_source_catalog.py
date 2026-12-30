@@ -29,6 +29,7 @@ def main() -> int:
     parser.add_argument("--scope-id", help="目标范围 ID（例如 company 或 team-product）")
     parser.add_argument("--include-web", action="store_true", help="同时导入需要条款确认的 web_diff 来源（默认不导入）")
     parser.add_argument("--ids", nargs="*", default=None, help="仅导入指定 catalog id")
+    parser.add_argument("--channel", action="append", default=None, help="仅导入指定频道（ai_dev/hardtech/product_business/industry，可重复）")
     parser.add_argument("--dry-run", action="store_true", help="只报告将导入的数量，不写库")
     parser.add_argument("--schedule", type=int, default=None, help="覆盖所有来源的抓取间隔（秒）")
     parser.add_argument("--rights", choices=["link_only", "excerpt", "licensed_full"], default=None)
@@ -38,7 +39,7 @@ def main() -> int:
         data = load_catalog()
         for item in data["sources"]:
             flag = "默认" if item.get("defaultEnabled") else "需授权"
-            print(f"{item['id']:<28} {flag} {item['provider']:<8} {item['rights']:<12} {item['url']}")
+            print(f"{item['id']:<30} {item.get('channel','-'):<16} {item.get('subcategory','-'):<14} {flag} {item['provider']:<8} {item['rights']:<12} {item['url']}")
         return 0
     if not args.scope_id:
         parser.error("--scope-id is required unless --list is used")
@@ -50,6 +51,7 @@ def main() -> int:
             scope_id=args.scope_id,
             include_web=args.include_web,
             source_ids=args.ids,
+            channels=args.channel,
             dry_run=args.dry_run,
             schedule_override=args.schedule,
             rights_override=args.rights,
