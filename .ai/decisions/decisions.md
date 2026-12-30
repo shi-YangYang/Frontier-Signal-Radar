@@ -43,3 +43,36 @@
 
 - 决策记录收敛为本文件；原按主题拆分的决策文件删除，详细讨论以归档前的 Git 历史为准。
 - 新增重要决策直接补入本文件对应主题；涉及架构、数据模型、API、第三方服务、业务规则或兼容策略时，仍需按 `AGENTS.md` 第 10 节留痕。
+
+## 6. 规范驱动重构（spec-032）
+
+### Context
+
+用户要求基于新版 `AGENTS.md` 与六份专项规范（project-setup / spec-workflow / git-workflow / readme-writing / frontend-design / backend-design）重构项目，并要求每完成一部分提交一次。现状为：旧版 `AGENTS.md`、仅有 `web-design.md` 一条规则；`admin-controller.ts` 约 3400 行且承担大量业务写入；多处跨表写入缺少事务边界；前端完全自建组件与样式，没有第三方组件库；README 仅有中文且不含语言切换与指向事实来源的徽章。
+
+### Decision
+
+- **Agent 结构**：采用新版 `AGENTS.md`，原样引入六份专项规范至 `.ai/rules/`；按项目事实将 `git-workflow.md` 中默认主分支 `main` 适配为 `master`（保留 `web-design.md`）。项目模式保持 `EXISTING`，业务代码目录保持 `src`、`web/admin`，不迁移既有目录。
+- **文档**：更新 `constitution/`、决策记录与 Spec；README 按 `readme-writing.md` 重写为英文 `README.md` + 简体中文 `README.zh-CN.md`，含仓库内 Banner、同组居中且链接事实来源的徽章、语言互链、简洁上手步骤与许可证。
+- **后端**：保持 Fastify + Prisma + SQLite。按业务职责拆分 `admin-controller.ts`，将跨表状态写入收拢到领域服务/存储层并放入事务：监听源级联删除与全部删除、清空消息历史、主题包删除及用户选择清理、投递通道删除、轮询新帖与投递事件落库；按常用查询补充必要索引；清理重复的 auth 初始化。API 响应结构与现有兼容。
+- **前端**：保留 Vue 3（规范允许 Vue，迁移 React 不在本次范围）。`beui` 为 React/Next 生态且无可用 Vue npm 包（`npm view beui` 404），不具备 Vue 3 兼容性；按规范第 4 条选用 Vue 3 生态的 Element Plus 作为第三方组件库，基于其二次封装项目组件并接入 `Message` 统一操作反馈。集中管理设计令牌与全局样式，按需清理页面文案。
+- **Spec**：本次重构建立 `specs/spec-032-rule-based-refactor/`，实施完成后独立验收并归档摘要。
+
+### Reason
+
+- 现有技术栈、目录和业务行为由项目事实与既有决策约束，不因规范模板做无关迁移。
+- 组件库规范要求第三方库；在所有兼容 Vue 3 的选项中选择生态成熟、维护活跃且支持中文与无障碍的 Element Plus，降低自建组件维护成本。
+- 事务边界修复解决同一业务状态跨表写入不一致风险，符合 `backend-design.md` 第 1、4 条。
+
+### Alternatives
+
+- 迁移 React / 使用 beui：需重写整个前端，成本高且违反既有技术栈约束，beui 亦无 Vue 兼容实现。
+- 继续维护自建组件：不符合前端规范第 4 条，重复造轮子。
+- 将所有写入迁移到新 ORM/数据库层：超出范围且无必要；保持 Prisma/SQLite。
+
+### Consequences
+
+- 新增 Element Plus 依赖与对应 package-lock 变更；前端构建产物体积增加，通过按需引入/统一入口控制。
+- 旧的自建组件样式需逐步迁移到 Element Plus 与统一令牌；保留业务 API 与路由不变。
+- 事务与索引迁移需通过 smoke 测试验证；索引迁移会写入 Prisma migration，回滚按迁移回退。
+- `admin-controller` 的公共导出保持不变（改为按领域模块重导出），避免路由与测试大范围改动。
