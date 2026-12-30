@@ -86,23 +86,9 @@ export async function deleteAdminWatchAccount(
   options: AdminControllerOptions,
 ): Promise<{ ok: true; data: { deleted: true; deletedEvents: number; deletedPosts: number } }> {
   const id = readIdParam(params);
-  const account = await options.storage.watchAccounts.findById(id);
+  const result = await options.storage.watchAccounts.deleteWithCascade(id);
 
-  if (account === null) {
-    throw new AdminApiError(404, 'NOT_FOUND', '未找到监听账号。');
-  }
-
-  let deletedEvents = 0;
-  let deletedPosts = 0;
-
-  if (account.xUserId !== null && account.xUserId.length > 0) {
-    deletedEvents = await options.storage.deliveryEvents.deleteByAuthorUserId(account.xUserId);
-    deletedPosts = await options.storage.xPosts.deleteByAuthorUserId(account.xUserId);
-  }
-
-  const deleted = await options.storage.watchAccounts.delete(id);
-
-  if (!deleted) {
+  if (!result.deleted) {
     throw new AdminApiError(404, 'NOT_FOUND', '未找到监听账号。');
   }
 
@@ -110,8 +96,8 @@ export async function deleteAdminWatchAccount(
     ok: true,
     data: {
       deleted: true,
-      deletedEvents,
-      deletedPosts,
+      deletedEvents: result.deletedEvents,
+      deletedPosts: result.deletedPosts,
     },
   };
 }
@@ -120,25 +106,11 @@ export async function deleteAllAdminWatchAccounts(options: AdminControllerOption
   ok: true;
   data: { deletedAccounts: number; deletedEvents: number; deletedPosts: number };
 }> {
-  const accounts = await options.storage.watchAccounts.listAll();
-  let deletedEvents = 0;
-  let deletedPosts = 0;
-  let deletedAccounts = 0;
-
-  for (const account of accounts) {
-    if (account.xUserId !== null && account.xUserId.length > 0) {
-      deletedEvents += await options.storage.deliveryEvents.deleteByAuthorUserId(account.xUserId);
-      deletedPosts += await options.storage.xPosts.deleteByAuthorUserId(account.xUserId);
-    }
-
-    if (await options.storage.watchAccounts.delete(account.id)) {
-      deletedAccounts += 1;
-    }
-  }
+  const result = await options.storage.watchAccounts.deleteAllWithCascade();
 
   return {
     ok: true,
-    data: { deletedAccounts, deletedEvents, deletedPosts },
+    data: result,
   };
 }
 

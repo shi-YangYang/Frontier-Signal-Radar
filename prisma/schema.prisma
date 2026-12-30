@@ -39,6 +39,7 @@ model SourcePack {
   updatedAt   String           @map("updated_at")
   items       SourcePackItem[]
 
+  @@index([sortOrder, createdAt])
   @@map("source_packs")
 }
 
@@ -71,6 +72,8 @@ model XPostRaw {
   createdAt      String          @map("created_at")
   deliveryEvents DeliveryEvent[]
 
+  @@index([detectedAt])
+  @@index([postedAt])
   @@index([authorUsername, postedAt])
   @@map("x_posts_raw")
 }
@@ -87,6 +90,7 @@ model DeliveryTarget {
   createdAt   String @map("created_at")
   updatedAt   String @map("updated_at")
 
+  @@index([createdAt])
   @@index([enabled])
   @@map("delivery_targets")
 }
@@ -116,6 +120,8 @@ model DeliveryEvent {
   xPost       XPostRaw @relation(fields: [xPostId], references: [xPostId], onUpdate: Cascade)
 
   @@unique([xPostId, targetKey])
+  @@index([createdAt])
+  @@index([targetKey, status])
   @@index([status, nextRetryAt])
   @@map("delivery_events")
 }

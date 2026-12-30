@@ -32,15 +32,8 @@ export function registerApiRoutes(app: FastifyInstance, options: RegisterApiRout
       storage: options.storage,
     });
   const wechatBindCoordinator = options.wechatBindCoordinator ?? new WechatBindCoordinator();
-  const authInstance =
-    options.auth ??
-    createAuthService({
-      adminPassword: process.env.ADMIN_PASSWORD,
-      adminUsername: process.env.ADMIN_USERNAME,
-      storage: options.storage,
-    });
   const dingtalkLogin = createDingtalkLoginService({
-    auth: authInstance,
+    auth,
     storage: options.storage,
   });
   const userControllerOptions = {

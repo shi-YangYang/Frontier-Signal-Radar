@@ -17,7 +17,7 @@ export interface PollingOrchestratorOptions {
   sourceProviders: SourceProviderRegistry;
   storage: Pick<
     StorageContext,
-    'deliveryEvents' | 'deliveryTargets' | 'pollRuns' | 'sourcePacks' | 'watchAccounts' | 'xPosts'
+    'deliveryTargets' | 'pollRuns' | 'sourcePacks' | 'watchAccounts' | 'xPosts'
   >;
   subscriptionRuleMatcher?: SubscriptionRuleMatcher;
 }
@@ -51,7 +51,6 @@ export class PollingOrchestrator {
   public constructor(private readonly options: PollingOrchestratorOptions) {
     this.accountDeadlineMs = options.accountDeadlineMs ?? ACCOUNT_DEADLINE_MS;
     this.accountService = new PollingAccountService({
-      deliveryEvents: options.storage.deliveryEvents,
       excludeReplies: options.polling.excludeReplies,
       excludeReposts: options.polling.excludeReposts,
       fetchLimitPerAccount: options.polling.fetchLimitPerAccount,

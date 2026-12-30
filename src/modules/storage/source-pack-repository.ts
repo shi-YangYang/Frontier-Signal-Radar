@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { createDatabaseId, createTimestamp } from './database';
+import { removePackIdFromTargets } from './delivery-target-repository';
 import type {
   CreateSourcePackInput,
   SourcePack,
@@ -84,12 +85,20 @@ export class SourcePackRepository {
     });
   }
 
-  public async delete(id: string): Promise<boolean> {
-    const result = await this.prisma.sourcePack.deleteMany({
-      where: { id },
-    });
+  public async delete(id: string): Promise<{ affectedUsers: number; deleted: boolean }> {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.sourcePack.deleteMany({
+        where: { id },
+      });
 
-    return result.count > 0;
+      if (result.count === 0) {
+        return { affectedUsers: 0, deleted: false };
+      }
+
+      const affectedUsers = await removePackIdFromTargets(tx, id);
+
+      return { affectedUsers, deleted: true };
+    });
   }
 
   public async findById(id: string): Promise<SourcePackWithMembers | null> {

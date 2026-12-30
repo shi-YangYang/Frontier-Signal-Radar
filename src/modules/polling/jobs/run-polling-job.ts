@@ -13,7 +13,7 @@ export interface RunPollingJobOptions {
   sourceProviders: SourceProviderRegistry;
   storage: Pick<
     StorageContext,
-    'appSettings' | 'deliveryEvents' | 'deliveryTargets' | 'pollRuns' | 'sourcePacks' | 'watchAccounts' | 'xPosts'
+    'appSettings' | 'deliveryTargets' | 'pollRuns' | 'sourcePacks' | 'watchAccounts' | 'xPosts'
   >;
 }
 

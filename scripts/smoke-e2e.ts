@@ -726,6 +726,72 @@ async function main(): Promise<void> {
     assert(deliveryEvent.status === 'pending', 'delivery event should start as pending');
     checks.push({ name: '新帖会创建 delivery_events' });
 
+    const duplicatePostByXPostId = await storage.xPosts.createWithDeliveryEvents(
+      {
+        authorUserId: rawPost.authorUserId,
+        authorUsername: rawPost.authorUsername,
+        permalinkUrl: rawPost.permalinkUrl,
+        postedAt: rawPost.postedAt,
+        rawPayloadJson: rawPost.rawPayloadJson,
+        textContent: rawPost.textContent,
+        xPostId: rawPost.xPostId,
+      },
+      ['smoke-dedupe-target'],
+    );
+    assert(
+      duplicatePostByXPostId.created === false && duplicatePostByXPostId.eventsCreated === 0,
+      `existing xPostId must not create another post or event, got ${JSON.stringify(duplicatePostByXPostId)}`,
+    );
+    assert(
+      await storage.deliveryEvents.findByPostAndTarget(rawPost.xPostId, 'smoke-dedupe-target') === null,
+      'existing xPostId must not create a delivery event for another target',
+    );
+
+    const deleteTargetCreateResponse = await app.inject({
+      method: 'POST',
+      payload: {
+        channelType: 'generic_webhook',
+        displayName: 'Smoke Delete Target',
+        enabled: true,
+        webhookUrl: 'https://example.com/smoke-delete-target',
+      },
+      url: '/admin/api/settings/delivery-targets',
+    });
+    assert(
+      deleteTargetCreateResponse.statusCode === 200,
+      `create delete-target fixture returned ${deleteTargetCreateResponse.statusCode}`,
+    );
+    const deleteTargetFixture = (
+      deleteTargetCreateResponse.json() as {
+        data: { deliveryTarget: { id: string; targetKey: string } };
+      }
+    ).data.deliveryTarget;
+    const pendingDeleteEvent = await storage.deliveryEvents.create({
+      status: 'pending',
+      targetKey: deleteTargetFixture.targetKey,
+      xPostId: rawPost.xPostId,
+    });
+    const deleteTargetResponse = await app.inject({
+      method: 'DELETE',
+      url: `/admin/api/settings/delivery-targets/${deleteTargetFixture.id}`,
+    });
+    const deleteTargetResult = (
+      deleteTargetResponse.json() as { data: { deadEventsCount: number; deleted: boolean } }
+    ).data;
+    const deadDeleteEvent = await storage.deliveryEvents.findById(pendingDeleteEvent.id);
+    assert(
+      deleteTargetResponse.statusCode === 200 &&
+        deleteTargetResult.deleted === true &&
+        deleteTargetResult.deadEventsCount === 1 &&
+        deadDeleteEvent?.status === 'dead' &&
+        deadDeleteEvent.lastError === 'target deleted' &&
+        deadDeleteEvent.lockedAt === null &&
+        deadDeleteEvent.nextRetryAt === null &&
+        (await storage.deliveryTargets.findById(deleteTargetFixture.id)) === null,
+      `deleting a delivery target should kill pending events and remove the target, got ${JSON.stringify({ deleteTargetResult, deadDeleteEvent })}`,
+    );
+    checks.push({ name: '删除投递通道：进行中事件置 dead 且通道移除' });
+
     const deliveryResult = await runDeliveryWorkerJob({
       logger,
       storage,
@@ -983,6 +1049,33 @@ async function main(): Promise<void> {
     });
     assert(rssPostsAfterDedup.length === 1, 'dedup RSS polling should not add duplicate rows');
     checks.push({ name: 'RSS 重复轮询不重复入库' });
+
+    assert(incrementalRssPost.dedupeKey !== null, 'RSS post should carry its dedupe key');
+    const duplicatePostByDedupeKey = await storage.xPosts.createWithDeliveryEvents(
+      {
+        authorUserId: rssSourceId,
+        authorUsername: incrementalRssPost.authorUsername,
+        dedupeKey: incrementalRssPost.dedupeKey,
+        permalinkUrl: incrementalRssPost.permalinkUrl,
+        postedAt: incrementalRssPost.postedAt,
+        rawPayloadJson: incrementalRssPost.rawPayloadJson,
+        textContent: incrementalRssPost.textContent,
+        xPostId: '999999999999999999999999',
+      },
+      ['smoke-dedupe-target'],
+    );
+    assert(
+      duplicatePostByDedupeKey.created === false && duplicatePostByDedupeKey.eventsCreated === 0,
+      `existing dedupeKey must not create another post or event, got ${JSON.stringify(duplicatePostByDedupeKey)}`,
+    );
+    assert(
+      await storage.xPosts.findByXPostId('999999999999999999999999') === null &&
+        await storage.deliveryEvents.findByPostAndTarget(
+          '999999999999999999999999',
+          'smoke-dedupe-target',
+        ) === null,
+      'existing dedupeKey must not create a new post or delivery event',
+    );
 
     const emptyFeedUrl = `${rssApi.url}${EMPTY_FEED_PATH}`;
     rssApi.setFeed(EMPTY_FEED_PATH, {
@@ -2700,15 +2793,28 @@ async function main(): Promise<void> {
       name: '临时 SQLite 记录完整链路状态',
     });
 
+    const postsBeforeClear = await prisma.xPostRaw.count();
+    const eventsBeforeClear = await prisma.deliveryEvent.count();
     const clearResponse = await app.inject({
       method: 'POST',
       url: '/admin/api/posts/clear-all',
     });
+    const clearResult = (
+      clearResponse.json() as {
+        data: { deletedEvents: number; deletedPosts: number; resetBoardSources: number };
+      }
+    ).data;
     assert(clearResponse.statusCode === 200, `clear posts returned ${clearResponse.statusCode}`);
     const postsAfterClear = await prisma.xPostRaw.count();
     const eventsAfterClear = await prisma.deliveryEvent.count();
     assert(postsAfterClear === 0, `posts should be cleared, got ${postsAfterClear}`);
     assert(eventsAfterClear === 0, `delivery events should be cleared, got ${eventsAfterClear}`);
+    assert(
+      clearResult.deletedPosts === postsBeforeClear &&
+        clearResult.deletedEvents === eventsBeforeClear &&
+        clearResult.resetBoardSources > 0,
+      `clear posts should report actual deleted counts and reset board cursors, got ${JSON.stringify(clearResult)}`,
+    );
     const githubAccountAfterClear = await storage.watchAccounts.findById(githubAccount.id);
     assert(
       githubAccountAfterClear?.baselinePostId === null &&
@@ -4022,6 +4128,8 @@ async function main(): Promise<void> {
     );
     checks.push({ name: '用户列表 API 与删除结果一致' });
 
+    const postsBeforeDeleteAll = await prisma.xPostRaw.count();
+    const eventsBeforeDeleteAll = await prisma.deliveryEvent.count();
     const deleteAllWatchResponse = await app.inject({
       method: 'POST',
       url: '/admin/api/watch-accounts/delete-all',
@@ -4036,9 +4144,16 @@ async function main(): Promise<void> {
       }
     ).data;
     const remainingWatchAccounts = await storage.watchAccounts.listAll();
+    const postsAfterDeleteAll = await prisma.xPostRaw.count();
+    const eventsAfterDeleteAll = await prisma.deliveryEvent.count();
     assert(
       deleteAllWatchResult.deletedAccounts > 0 && remainingWatchAccounts.length === 0,
       `delete-all should remove every watch account, got ${JSON.stringify({ deleted: deleteAllWatchResult.deletedAccounts, remaining: remainingWatchAccounts.length })}`,
+    );
+    assert(
+      postsAfterDeleteAll === postsBeforeDeleteAll - deleteAllWatchResult.deletedPosts &&
+        eventsAfterDeleteAll === eventsBeforeDeleteAll - deleteAllWatchResult.deletedEvents,
+      `delete-all counts should match removed rows, got ${JSON.stringify({ postsBeforeDeleteAll, postsAfterDeleteAll, eventsBeforeDeleteAll, eventsAfterDeleteAll, deleteAllWatchResult })}`,
     );
     checks.push({
       detail: `accounts=${deleteAllWatchResult.deletedAccounts}, posts=${deleteAllWatchResult.deletedPosts}, events=${deleteAllWatchResult.deletedEvents}`,

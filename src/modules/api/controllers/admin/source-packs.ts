@@ -98,23 +98,15 @@ export async function deleteAdminSourcePack(
   options: AdminControllerOptions,
 ): Promise<{ ok: true; data: { affectedUsers: number; deleted: true } }> {
   const id = readIdParam(params);
-  const existing = await options.storage.sourcePacks.findById(id);
+  const result = await options.storage.sourcePacks.delete(id);
 
-  if (existing === null) {
+  if (!result.deleted) {
     throw new AdminApiError(404, 'NOT_FOUND', `主题包不存在：${id}`);
   }
-
-  const deleted = await options.storage.sourcePacks.delete(id);
-
-  if (!deleted) {
-    throw new AdminApiError(404, 'NOT_FOUND', `主题包不存在：${id}`);
-  }
-
-  const affectedUsers = await options.storage.deliveryTargets.removePackIdFromTargets(id);
 
   return {
     ok: true,
-    data: { affectedUsers, deleted: true },
+    data: { affectedUsers: result.affectedUsers, deleted: true },
   };
 }
 

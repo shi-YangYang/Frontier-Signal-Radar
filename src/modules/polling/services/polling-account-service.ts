@@ -1,12 +1,10 @@
 import type { DeliveryTarget, WatchAccount, XPostRepository } from '../../storage';
-import type { DeliveryEventRepository } from '../../storage';
 import type { SourceDescriptor, SourceProviderRegistry, StandardizedPost } from '../types';
 import type { SubscriptionRuleMatcher } from './subscription-rule-matcher';
 
 export type EffectiveSourceSet = ReadonlySet<string> | 'all';
 
 export interface PollingAccountServiceOptions {
-  deliveryEvents: DeliveryEventRepository;
   excludeReplies?: boolean;
   excludeReposts?: boolean;
   fetchLimitPerAccount: number;
@@ -120,77 +118,62 @@ export class PollingAccountService {
     eventsCreated: number;
     isNewPost: boolean;
   }> {
-    const existingPost =
-      post.dedupeKey === undefined
-        ? await this.options.xPosts.findByXPostId(post.xPostId)
-        : await this.options.xPosts.findByDedupeKey(post.dedupeKey);
-
-    if (existingPost !== null) {
-      return {
-        eventsCreated: 0,
-        isNewPost: false,
-      };
-    }
-
-    await this.options.xPosts.upsertByXPostId({
-      authorUserId: post.author.sourceId,
-      authorUsername: post.author.sourceLabel,
-      dedupeKey: post.dedupeKey,
-      detectedAt: new Date().toISOString(),
-      isReply: post.isReply,
-      isRepost: post.isRepost,
-      permalinkUrl: post.permalinkUrl,
-      postedAt: post.postedAt,
-      rawPayloadJson: serializeRawPayload(post.rawPayload),
-      textContent: post.textContent,
-      ...(post.title === undefined ? {} : { title: post.title }),
-      xPostId: post.xPostId,
-    });
-
-    let eventsCreated = 0;
-
-    if (options.createEvents) {
-      const allowedTargetKeys = this.resolveDeliveryTargets(post, deliveryTargets);
-
-      for (const deliveryTarget of deliveryTargets) {
-        if (!allowedTargetKeys.has(deliveryTarget.targetKey)) {
-          continue;
-        }
-
-        if (!acceptsSource(deliveryTarget, options.sourceId, options.effectiveSourceSets)) {
-          continue;
-        }
-
-        const deliveryEvent = await this.options.deliveryEvents.createIfAbsent({
-          status: 'pending',
-          targetKey: deliveryTarget.targetKey,
-          xPostId: post.xPostId,
-        });
-
-        if (deliveryEvent.created) {
-          eventsCreated += 1;
-        }
-      }
-    }
+    const targetKeys = options.createEvents
+      ? resolveAllowedDeliveryTargetKeys(
+          post,
+          deliveryTargets,
+          options.sourceId,
+          options.effectiveSourceSets,
+          this.options.subscriptionRuleMatcher,
+        )
+      : [];
+    const persistResult = await this.options.xPosts.createWithDeliveryEvents(
+      {
+        authorUserId: post.author.sourceId,
+        authorUsername: post.author.sourceLabel,
+        dedupeKey: post.dedupeKey,
+        detectedAt: new Date().toISOString(),
+        isReply: post.isReply,
+        isRepost: post.isRepost,
+        permalinkUrl: post.permalinkUrl,
+        postedAt: post.postedAt,
+        rawPayloadJson: serializeRawPayload(post.rawPayload),
+        textContent: post.textContent,
+        ...(post.title === undefined ? {} : { title: post.title }),
+        xPostId: post.xPostId,
+      },
+      targetKeys,
+    );
 
     return {
-      eventsCreated,
-      isNewPost: true,
+      eventsCreated: persistResult.eventsCreated,
+      isNewPost: persistResult.created,
     };
   }
+}
 
-  private resolveDeliveryTargets(post: StandardizedPost, deliveryTargets: DeliveryTarget[]): Set<string> {
-    const matcher = this.options.subscriptionRuleMatcher;
+function resolveAllowedDeliveryTargetKeys(
+  post: StandardizedPost,
+  deliveryTargets: DeliveryTarget[],
+  sourceId: string,
+  effectiveSourceSets: Map<string, EffectiveSourceSet>,
+  matcher: SubscriptionRuleMatcher | undefined,
+): string[] {
+  const matchedTargetKeys =
+    matcher === undefined
+      ? new Set(deliveryTargets.map((target) => target.targetKey))
+      : matcher.resolveTargetKeys(
+          post.textContent,
+          deliveryTargets.map((target) => target.targetKey),
+        );
 
-    if (matcher === undefined) {
-      return new Set(deliveryTargets.map((target) => target.targetKey));
-    }
-
-    return matcher.resolveTargetKeys(
-      post.textContent,
-      deliveryTargets.map((target) => target.targetKey),
-    );
-  }
+  return deliveryTargets
+    .filter(
+      (target) =>
+        matchedTargetKeys.has(target.targetKey) &&
+        acceptsSource(target, sourceId, effectiveSourceSets),
+    )
+    .map((target) => target.targetKey);
 }
 
 function resolveEligiblePosts(input: {

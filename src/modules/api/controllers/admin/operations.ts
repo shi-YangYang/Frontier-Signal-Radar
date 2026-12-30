@@ -274,17 +274,11 @@ export async function clearAdminPostsHistory(
   ok: true;
   data: { deletedEvents: number; deletedPosts: number; resetBoardSources: number };
 }> {
-  const deletedEvents = await options.storage.deliveryEvents.deleteAll();
-  const deletedPosts = await options.storage.xPosts.deleteAll();
-  const resetBoardSources = await options.storage.watchAccounts.resetBoardSourceCursors();
+  const result = await options.storage.xPosts.clearAllWithBoardCursorReset();
 
   return {
     ok: true,
-    data: {
-      deletedEvents,
-      deletedPosts,
-      resetBoardSources,
-    },
+    data: result,
   };
 }
 

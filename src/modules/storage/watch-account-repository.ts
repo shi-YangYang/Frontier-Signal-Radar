@@ -14,6 +14,18 @@ interface WatchAccountSourceKey {
   sourceUrl: string;
 }
 
+export interface DeleteWatchAccountWithCascadeResult {
+  deleted: boolean;
+  deletedEvents: number;
+  deletedPosts: number;
+}
+
+export interface DeleteAllWatchAccountsWithCascadeResult {
+  deletedAccounts: number;
+  deletedEvents: number;
+  deletedPosts: number;
+}
+
 export class WatchAccountRepository {
   public constructor(private readonly prisma: PrismaClient) {}
 
@@ -101,27 +113,7 @@ export class WatchAccountRepository {
   }
 
   public async resetBoardSourceCursors(): Promise<number> {
-    const result = await this.prisma.watchAccount.updateMany({
-      data: {
-        baselinePostId: null,
-        lastSeenPostId: null,
-      },
-      where: {
-        sourceType: {
-          in: [
-            'ai2_blog',
-            'anthropic_news',
-            'github',
-            'hf_papers',
-            'meta_ai_blog',
-            'moonshot_blog',
-            'xai_news',
-          ],
-        },
-      },
-    });
-
-    return result.count;
+    return resetBoardSourceCursorsWithClient(this.prisma);
   }
 
   public async delete(id: string): Promise<boolean> {
@@ -130,6 +122,66 @@ export class WatchAccountRepository {
     });
 
     return result.count > 0;
+  }
+
+  public async deleteWithCascade(id: string): Promise<DeleteWatchAccountWithCascadeResult> {
+    return this.prisma.$transaction(async (tx) => {
+      const account = await tx.watchAccount.findUnique({
+        select: { xUserId: true },
+        where: { id },
+      });
+
+      if (account === null) {
+        return { deleted: false, deletedEvents: 0, deletedPosts: 0 };
+      }
+
+      let deletedEvents = 0;
+      let deletedPosts = 0;
+
+      if (account.xUserId !== null && account.xUserId.length > 0) {
+        deletedEvents = await deleteDeliveryEventsByAuthorUserId(tx, account.xUserId);
+        deletedPosts = await deletePostsByAuthorUserId(tx, account.xUserId);
+      }
+
+      const result = await tx.watchAccount.deleteMany({
+        where: { id },
+      });
+
+      return {
+        deleted: result.count > 0,
+        deletedEvents,
+        deletedPosts,
+      };
+    });
+  }
+
+  public async deleteAllWithCascade(): Promise<DeleteAllWatchAccountsWithCascadeResult> {
+    return this.prisma.$transaction(async (tx) => {
+      const accounts = await tx.watchAccount.findMany({
+        orderBy: { xUsername: 'asc' },
+        select: { id: true, xUserId: true },
+      });
+      let deletedAccounts = 0;
+      let deletedEvents = 0;
+      let deletedPosts = 0;
+
+      for (const account of accounts) {
+        if (account.xUserId !== null && account.xUserId.length > 0) {
+          deletedEvents += await deleteDeliveryEventsByAuthorUserId(tx, account.xUserId);
+          deletedPosts += await deletePostsByAuthorUserId(tx, account.xUserId);
+        }
+
+        const result = await tx.watchAccount.deleteMany({
+          where: { id: account.id },
+        });
+
+        if (result.count > 0) {
+          deletedAccounts += 1;
+        }
+      }
+
+      return { deletedAccounts, deletedEvents, deletedPosts };
+    });
   }
 
   public async findById(id: string): Promise<WatchAccount | null> {
@@ -349,6 +401,53 @@ function normalizeOptionalXUsername(xUsername: string | null | undefined): strin
   }
 
   return normalizeXUsername(xUsername);
+}
+
+export async function resetBoardSourceCursorsWithClient(
+  client: PrismaClient | Prisma.TransactionClient,
+): Promise<number> {
+  const result = await client.watchAccount.updateMany({
+    data: {
+      baselinePostId: null,
+      lastSeenPostId: null,
+    },
+    where: {
+      sourceType: {
+        in: [
+          'ai2_blog',
+          'anthropic_news',
+          'github',
+          'hf_papers',
+          'meta_ai_blog',
+          'moonshot_blog',
+          'xai_news',
+        ],
+      },
+    },
+  });
+
+  return result.count;
+}
+
+async function deleteDeliveryEventsByAuthorUserId(
+  tx: Prisma.TransactionClient,
+  authorUserId: string,
+): Promise<number> {
+  return tx.$executeRaw`
+    DELETE FROM delivery_events
+    WHERE x_post_id IN (SELECT x_post_id FROM x_posts_raw WHERE author_user_id = ${authorUserId})
+  `;
+}
+
+async function deletePostsByAuthorUserId(
+  tx: Prisma.TransactionClient,
+  authorUserId: string,
+): Promise<number> {
+  const result = await tx.xPostRaw.deleteMany({
+    where: { authorUserId },
+  });
+
+  return result.count;
 }
 
 async function findMatchingQueryValues(

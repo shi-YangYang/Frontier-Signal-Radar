@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { createDatabaseId, createTimestamp } from './database';
 import { escapeLikePattern } from './sqlite-like';
+import { resetBoardSourceCursorsWithClient } from './watch-account-repository';
 import type {
   CreateXPostRawInput,
   DeliveryEvent,
@@ -42,6 +43,24 @@ export class XPostRepository {
     const result = await this.prisma.xPostRaw.deleteMany({});
 
     return result.count;
+  }
+
+  public async clearAllWithBoardCursorReset(): Promise<{
+    deletedEvents: number;
+    deletedPosts: number;
+    resetBoardSources: number;
+  }> {
+    return this.prisma.$transaction(async (tx) => {
+      const deletedEvents = await tx.deliveryEvent.deleteMany({});
+      const deletedPosts = await tx.xPostRaw.deleteMany({});
+      const resetBoardSources = await resetBoardSourceCursorsWithClient(tx);
+
+      return {
+        deletedEvents: deletedEvents.count,
+        deletedPosts: deletedPosts.count,
+        resetBoardSources,
+      };
+    });
   }
 
   public async delete(id: string): Promise<boolean> {
@@ -275,6 +294,75 @@ export class XPostRepository {
     });
 
     return mapXPostRaw(xPost);
+  }
+
+  public async createWithDeliveryEvents(
+    input: CreateXPostRawInput,
+    targetKeys: string[],
+  ): Promise<{ created: boolean; eventsCreated: number }> {
+    return this.prisma.$transaction(async (tx) => {
+      const existingPost =
+        input.dedupeKey === undefined
+          ? await tx.xPostRaw.findUnique({
+              select: { id: true },
+              where: { xPostId: input.xPostId },
+            })
+          : await tx.xPostRaw.findFirst({
+              select: { id: true },
+              where: {
+                OR: [{ xPostId: input.xPostId }, { dedupeKey: input.dedupeKey }],
+              },
+            });
+
+      if (existingPost !== null) {
+        return { created: false, eventsCreated: 0 };
+      }
+
+      const createdAt = createTimestamp();
+
+      await tx.xPostRaw.create({
+        data: {
+          authorUserId: input.authorUserId ?? null,
+          authorUsername: input.authorUsername,
+          createdAt,
+          dedupeKey: input.dedupeKey ?? null,
+          detectedAt: input.detectedAt ?? createdAt,
+          id: input.id ?? createDatabaseId(),
+          isReply: input.isReply ?? false,
+          isRepost: input.isRepost ?? false,
+          permalinkUrl: input.permalinkUrl,
+          postedAt: input.postedAt,
+          rawPayloadJson: input.rawPayloadJson,
+          textContent: input.textContent,
+          title: input.title ?? null,
+          xPostId: input.xPostId,
+        },
+      });
+
+      const uniqueTargetKeys = [...new Set(targetKeys)];
+
+      if (uniqueTargetKeys.length === 0) {
+        return { created: true, eventsCreated: 0 };
+      }
+
+      const events = await tx.deliveryEvent.createMany({
+        data: uniqueTargetKeys.map((targetKey) => ({
+          attemptCount: 0,
+          createdAt,
+          id: createDatabaseId(),
+          lastError: null,
+          lockedAt: null,
+          nextRetryAt: null,
+          sentAt: null,
+          status: 'pending',
+          targetKey,
+          updatedAt: createdAt,
+          xPostId: input.xPostId,
+        })),
+      });
+
+      return { created: true, eventsCreated: events.count };
+    });
   }
 }
 

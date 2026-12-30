@@ -59,41 +59,43 @@ export class DeliveryTargetRepository {
   }
 
   public async delete(id: string): Promise<DeleteDeliveryTargetResult> {
-    const deliveryTarget = await this.prisma.deliveryTarget.findUnique({
-      where: { id },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const deliveryTarget = await tx.deliveryTarget.findUnique({
+        where: { id },
+      });
 
-    if (deliveryTarget === null) {
-      return {
-        deadEventsCount: 0,
-        deleted: false,
-      };
-    }
+      if (deliveryTarget === null) {
+        return {
+          deadEventsCount: 0,
+          deleted: false,
+        };
+      }
 
-    const deadEventsResult = await this.prisma.deliveryEvent.updateMany({
-      data: {
-        lastError: 'target deleted',
-        lockedAt: null,
-        nextRetryAt: null,
-        status: 'dead',
-        updatedAt: createTimestamp(),
-      },
-      where: {
-        status: {
-          in: ['pending', 'retry_wait', 'sending'],
+      const deadEventsResult = await tx.deliveryEvent.updateMany({
+        data: {
+          lastError: 'target deleted',
+          lockedAt: null,
+          nextRetryAt: null,
+          status: 'dead',
+          updatedAt: createTimestamp(),
         },
-        targetKey: deliveryTarget.targetKey,
-      },
-    });
+        where: {
+          status: {
+            in: ['pending', 'retry_wait', 'sending'],
+          },
+          targetKey: deliveryTarget.targetKey,
+        },
+      });
 
-    const result = await this.prisma.deliveryTarget.deleteMany({
-      where: { id },
-    });
+      const result = await tx.deliveryTarget.deleteMany({
+        where: { id },
+      });
 
-    return {
-      deadEventsCount: deadEventsResult.count,
-      deleted: result.count > 0,
-    };
+      return {
+        deadEventsCount: deadEventsResult.count,
+        deleted: result.count > 0,
+      };
+    });
   }
 
   public async ensureDefaultTarget(input: DefaultDeliveryTargetInput): Promise<DeliveryTarget> {
@@ -256,42 +258,45 @@ export class DeliveryTargetRepository {
 
     return mapDeliveryTarget(deliveryTarget);
   }
+}
 
-  /** 删除主题包后清理所有投递通道 config 中悬空的 packId，返回此前引用该包的通道数。 */
-  public async removePackIdFromTargets(packId: string): Promise<number> {
-    const deliveryTargets = await this.prisma.deliveryTarget.findMany({
-      orderBy: { id: 'asc' },
-    });
-    let affectedCount = 0;
+/** 删除主题包后清理所有投递通道 config 中悬空的 packId，返回此前引用该包的通道数。 */
+export async function removePackIdFromTargets(
+  client: PrismaClient | Prisma.TransactionClient,
+  packId: string,
+): Promise<number> {
+  const deliveryTargets = await client.deliveryTarget.findMany({
+    orderBy: { id: 'asc' },
+  });
+  let affectedCount = 0;
 
-    for (const deliveryTarget of deliveryTargets) {
-      const config = parseDeliveryTargetConfig(deliveryTarget.configJson);
+  for (const deliveryTarget of deliveryTargets) {
+    const config = parseDeliveryTargetConfig(deliveryTarget.configJson);
 
-      if (config.packIds === undefined || !config.packIds.includes(packId)) {
-        continue;
-      }
-
-      affectedCount += 1;
-      const remainingPackIds = config.packIds.filter((entry) => entry !== packId);
-      const nextConfig = { ...config };
-
-      if (remainingPackIds.length === 0) {
-        delete nextConfig.packIds;
-      } else {
-        nextConfig.packIds = remainingPackIds;
-      }
-
-      await this.prisma.deliveryTarget.update({
-        data: {
-          configJson: serializeDeliveryTargetConfig(nextConfig),
-          updatedAt: createTimestamp(),
-        },
-        where: { id: deliveryTarget.id },
-      });
+    if (config.packIds === undefined || !config.packIds.includes(packId)) {
+      continue;
     }
 
-    return affectedCount;
+    affectedCount += 1;
+    const remainingPackIds = config.packIds.filter((entry) => entry !== packId);
+    const nextConfig = { ...config };
+
+    if (remainingPackIds.length === 0) {
+      delete nextConfig.packIds;
+    } else {
+      nextConfig.packIds = remainingPackIds;
+    }
+
+    await client.deliveryTarget.update({
+      data: {
+        configJson: serializeDeliveryTargetConfig(nextConfig),
+        updatedAt: createTimestamp(),
+      },
+      where: { id: deliveryTarget.id },
+    });
   }
+
+  return affectedCount;
 }
 
 function visibleDeliveryTargetWhere(
@@ -351,7 +356,7 @@ function toDeliveryTargetUpdateData(
   return data;
 }
 
-function parseDeliveryTargetConfig(rawConfigJson: string): DeliveryTarget['config'] {
+export function parseDeliveryTargetConfig(rawConfigJson: string): DeliveryTarget['config'] {
   try {
     const parsed = JSON.parse(rawConfigJson) as unknown;
 
@@ -381,7 +386,7 @@ function parseDeliveryTargetConfig(rawConfigJson: string): DeliveryTarget['confi
   }
 }
 
-function serializeDeliveryTargetConfig(config: DeliveryTarget['config'] | undefined): string {
+export function serializeDeliveryTargetConfig(config: DeliveryTarget['config'] | undefined): string {
   const secret = config?.secret?.trim() ?? '';
   const target = config?.target?.trim() ?? '';
   const accountId = config?.accountId?.trim() ?? '';
