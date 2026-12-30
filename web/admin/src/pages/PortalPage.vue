@@ -43,7 +43,6 @@
     <main class="me-content" :class="{ 'me-content-wide': activeTab === 'messages' }">
       <header class="me-page-heading">
         <h1>{{ t(activeTab === 'wechat' ? 'me.nav.wechat' : 'me.nav.messages') }}</h1>
-        <p>{{ t(activeTab === 'wechat' ? 'portal.tagline' : 'me.posts.description') }}</p>
       </header>
       <p v-if="activeTab === 'wechat' && bindingUnavailable" class="inline-alert" role="status">
         {{ t('wechat.statusUnavailable') }}
@@ -61,7 +60,6 @@
               </span>
               <div>
                 <h2>{{ t('portal.wechatTitle') }}</h2>
-                <p>{{ t('portal.wechatDescription') }}</p>
               </div>
             </div>
             <span v-if="binding !== null" class="me-chip-status" :class="hasBinding ? 'ok' : 'muted'">
@@ -205,7 +203,6 @@
               </span>
             </p>
             <div class="me-row">
-              <span class="me-settings-row-label">{{ t('portal.quietTitle') }}</span>
               <button
                 class="me-switch"
                 :class="{ on: quietEnabled }"
@@ -302,7 +299,6 @@
               {{ effectiveSourcesLabel }}
               <template v-if="saveStateLabel.length > 0"> · {{ saveStateLabel }}</template>
             </p>
-            <p v-if="sourcesMode === 'packs'" class="me-inline-state">{{ t('portal.sourcesPacksHint') }}</p>
 
             <div v-if="sourcesMode === 'packs'" class="me-source-pack-list">
               <p v-if="sourcePacks.length === 0" class="me-inline-state">{{ t('portal.sourcesPacksEmpty') }}</p>

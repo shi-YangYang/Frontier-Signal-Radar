@@ -12,12 +12,6 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
-.public-theme .notice { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
-.public-theme .modal-backdrop { align-items: center; }
-.public-theme .modal { max-height: calc(100dvh - 32px); border-radius: 12px; }
-.public-theme .modal-header h2 { font-size: 18px; }
-.public-theme .modal-body { font-size: 14px; line-height: 1.7; }
-
 /* The original radar scan carries the brand beside a bounded login form. */
 .public-theme .auth-shell { grid-template-columns: minmax(360px, 44%) minmax(0, 1fr); min-height: 100dvh; position: relative; }
 .public-theme .auth-brand {
@@ -82,7 +76,6 @@
 .public-theme .me-tab.active::after { content: ''; position: absolute; bottom: -1px; height: 3px; left: 0; right: 0; background: var(--accent); border-radius: 3px 3px 0 0; }
 .public-theme .me-content, .public-theme .me-content-wide { max-width: 1104px; padding: 32px 32px 56px; gap: 24px; }
 .public-theme .me-page-heading h1 { margin: 0; color: var(--text); font-size: 24px; line-height: 32px; font-weight: 650; letter-spacing: -.025em; }
-.public-theme .me-page-heading p { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 22px; }
 .public-theme .me-wechat-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 .public-theme .me-preferences { display: grid; gap: 24px; min-width: 0; }
 .public-theme .me-card { min-width: 0; padding: 24px; border-radius: 12px; box-shadow: 0 1px 2px #142b3603; }
@@ -142,7 +135,6 @@
 .public-theme .me-settings-group-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .public-theme .me-settings-group-text strong { font-size: 16px; font-weight: 600; line-height: 24px; }
 .public-theme .me-settings-group-text small { color: var(--muted); font-size: 13px; line-height: 20px; }
-.public-theme .me-settings-row-label { color: var(--text-secondary); font-size: 14px; font-weight: 500; }
 .public-theme .me-row .me-switch { margin-left: auto; margin-top: 0; }
 .public-theme .me-segmented { display: inline-flex; gap: 4px; background: #f0f4f5; border: 1px solid var(--border); border-radius: 999px; padding: 3px; }
 .public-theme .me-segment { min-height: 32px; width: auto; border: 0; box-shadow: none; border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 500; padding: 0 16px; }

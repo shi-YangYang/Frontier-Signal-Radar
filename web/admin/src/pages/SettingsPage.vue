@@ -1,6 +1,6 @@
 <template>
   <section class="settings-page">
-    <PageHeader :subtitle="t(activeTabMeta.descriptionKey)" :title="t(activeTabMeta.labelKey)">
+    <PageHeader :title="t(activeTabMeta.labelKey)">
       <div class="toolbar">
         <button type="button" :disabled="busy" @click="() => loadSettings()">{{ t('actions.refresh') }}</button>
         <button v-if="activeSettingsTab === 'feishu'" class="primary" type="button" :aria-expanded="targetCreateOpen" aria-controls="target-create-panel" @click="targetCreateOpen = !targetCreateOpen">{{ t(targetCreateOpen ? 'actions.cancel' : 'settings.feishu.addTitle') }}</button>
@@ -83,7 +83,6 @@
             <header class="panel-header">
               <div>
                 <h2>{{ t('settings.feishu.addTitle') }}</h2>
-                <p>{{ t('settings.feishu.addDescription') }}</p>
               </div>
             </header>
             <div class="settings-section-body">
@@ -143,7 +142,6 @@
             <header class="panel-header">
               <div>
                 <h2>{{ t('settings.polling.sectionTitle') }}</h2>
-                <p>{{ t('settings.polling.description') }}</p>
               </div>
             </header>
             <div class="settings-section-body">
@@ -169,8 +167,6 @@
                   min="1"
                   type="number"
                 />
-                <small>
-                </small>
               </label>
 
               <label class="checkbox-row">
@@ -199,7 +195,6 @@
             <header class="panel-header">
               <div>
                 <h2>{{ t('settings.xSource.summaryTitle') }}</h2>
-                <p>{{ t('settings.xSource.summaryDescription') }}</p>
               </div>
               <span v-if="xSourceSettings !== null" class="status-badge neutral">
                 {{ xSourceSettings.mode }}
@@ -633,7 +628,6 @@
             <header class="panel-header">
               <div>
                 <h2>{{ t('settings.data.retentionTitle') }}</h2>
-                <p>{{ t('settings.data.retentionDescription') }}</p>
               </div>
             </header>
             <div class="settings-section-body">
@@ -801,7 +795,6 @@
             <header class="panel-header">
               <div>
                 <h2>{{ t('settings.users.listTitle') }}</h2>
-                <p>{{ t('settings.users.listDescription') }}</p>
               </div>
             </header>
             <div v-if="users.length === 0" class="empty-panel">{{ t('settings.users.empty') }}</div>
@@ -896,7 +889,6 @@
             <header class="panel-header">
               <div>
                 <h2>{{ t('settings.runtime.sectionTitle') }}</h2>
-                <p>{{ t('settings.runtime.description') }}</p>
               </div>
             </header>
             <div class="settings-section-body">

@@ -1,11 +1,11 @@
 <template>
   <section class="page-fit">
-    <PageHeader :subtitle="t('accounts.subtitle')" :title="t('nav.accounts')">
+    <PageHeader :title="t('nav.accounts')">
       <button class="primary" type="button" :aria-expanded="newSourceOpen" aria-controls="source-create-panel" @click="newSourceOpen = !newSourceOpen">{{ t(newSourceOpen ? 'actions.cancel' : 'accounts.addSource') }}</button>
     </PageHeader>
 
     <div v-if="newSourceOpen" id="source-create-panel" class="panel source-create-panel">
-      <header class="panel-header"><div><h2>{{ t('accounts.addSource') }}</h2><p>{{ t('accounts.sourceEntryHint') }}</p></div></header>
+      <header class="panel-header"><div><h2>{{ t('accounts.addSource') }}</h2></div></header>
       <form class="panel-toolbar source-add-toolbar" @submit.prevent="addAccount">
         <div class="source-add-fields">
           <SelectControl
@@ -213,7 +213,6 @@
       <header class="panel-header">
         <div>
           <h2>{{ t('accounts.packs.title') }}</h2>
-          <p>{{ t('accounts.packs.description') }}</p>
         </div>
         <button
           class="primary"

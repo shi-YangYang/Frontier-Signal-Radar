@@ -1,15 +1,15 @@
+import 'element-plus/dist/index.css';
+import './theme.css';
+import './styles.css';
+import './admin.css';
+import './public.css';
+
 import { createApp } from 'vue';
 import ElementPlus from 'element-plus';
 
 import App from './App.vue';
 import { resolveAuthProviders } from './auth';
 import { router } from './router';
-
-import 'element-plus/dist/index.css';
-import './theme.css';
-import './styles.css';
-import './admin.css';
-import './public.css';
 
 // 等待首次路由解析（含登录守卫 /auth/me 校验）与登录方式预加载（钉钉入口）完成后再挂载：
 // 首屏即为最终页面，避免未登录刷新闪现管理台、登录按钮二次渲染。

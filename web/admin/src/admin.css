@@ -9,15 +9,13 @@ body.public-theme {
 .admin-theme button,
 .admin-theme input:not([type="checkbox"]):not(.el-select__input),
 .admin-theme select,
-.admin-theme .select-trigger,
 .admin-theme .button-link {
   min-height: 36px;
   font-size: 14px;
   border-radius: 8px;
 }
 .admin-theme input:not([type="checkbox"]):not(.el-select__input),
-.admin-theme select,
-.admin-theme .select-trigger { border-color: var(--border-strong); }
+.admin-theme select { border-color: var(--border-strong); }
 .admin-theme input::placeholder { color: var(--muted); }
 .admin-theme button:disabled { cursor: not-allowed; opacity: .5; }
 .admin-theme button:not(.el-button):not(.el-dialog__headerbtn):not(.btn-prev):not(.btn-next):hover:not(:disabled),
@@ -58,8 +56,6 @@ body.public-theme {
   box-shadow: none;
   font-size: inherit;
 }
-.admin-theme .select-option.focused { background: var(--accent-soft); color: var(--accent-strong); }
-.admin-theme .select-menu { border-radius: 10px; box-shadow: var(--shadow-lg); z-index: 120; }
 .admin-theme code { font-size: 12px; background: #f0f4f5; color: var(--text-secondary); }
 .admin-theme .status-badge:not(.el-tag) { font-size: 12px; min-height: 24px; padding: 1px 8px; }
 .admin-theme .status-badge.neutral { background: #f0f4f5; color: var(--text-secondary); }
@@ -122,16 +118,13 @@ body.public-theme {
 .admin-theme tbody tr:hover { background: #f6faf9; }
 .admin-theme td button { min-height: 32px; font-size: 13px; }
 .admin-theme .pagination { padding: 14px 20px; gap: 8px; font-size: 13px; background: #fdfefe; }
-.admin-theme .pagination button,
-.admin-theme .pagination input { min-height: 32px; font-size: 13px; }
+.admin-theme .pagination button { min-height: 32px; font-size: 13px; }
 .admin-theme .selection-toolbar { background: var(--accent-soft); color: var(--accent-strong); padding: 10px 20px; }
 .admin-theme .filter-form label { gap: 6px; color: var(--text-secondary); font-size: 13px; }
 .admin-theme .filter-form input { min-width: 200px; }
 .admin-theme .filter-form .spacer { flex-grow: 1; }
 .admin-theme .empty-state,
 .admin-theme .page-fit .empty-state { min-height: 250px; padding: 40px 24px; gap: 8px; }
-.admin-empty-icon { display: none; }
-.admin-theme .admin-empty-icon { display: block; width: 48px; height: 48px; margin-bottom: 8px; color: #7b999d; }
 .admin-theme .empty-state-title { font-size: 15px; font-weight: 600; }
 .admin-theme .empty-state-description { font-size: 13px; max-width: 420px; line-height: 21px; }
 .admin-theme .empty-state-action { margin-top: 10px; }
