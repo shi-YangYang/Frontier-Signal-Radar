@@ -17,7 +17,7 @@
 
 - **信息分类**：`ai_dev` 人工智能与开发工具、`hardtech` 硬科技与前沿科学、`product_business` 产品与商业、`industry` 我的行业（可编辑）。
 - **核心对象**：来源分组（Source Pack）负责组织来源；专题（Topic）组织研究问题与事件；订阅规则（Rule）决定何时通知谁；原始资讯（Post）/事件（Event）/影响分析（Impact）各自有版本与权限。三者不互相替代。
-- **当前基线**：F01–F15 基础链路、25 个页面路由与 79 项 API 测试已落地；真实模型问答、78 个来源目录与实时爬取脚本已接入；外部 OIDC/LDAP、外部通知适配器、完整 Compose/PostgreSQL/Redis 实栈、容量与 AC-53 模型评测尚未完成或需环境联调。
+- **当前基线**：F01–F15 基础链路、25 个页面路由与 80 项 API 测试已落地；真实模型问答、78 个来源目录与实时爬取脚本已接入；外部 OIDC/LDAP、外部通知适配器、完整 Compose/PostgreSQL/Redis 实栈、容量与 AC-53 模型评测尚未完成或需环境联调。
 
 ## 1. 产品定位与体验目标
 
@@ -231,7 +231,7 @@
 - **状态**：无匹配/无事件空态；条件无效校验错误保留输入；归档/过期标记清晰。
 - **数据/接口**：`GET/POST /topics`、`GET/PATCH /topics/{id}`、`POST /topics/{id}/events {eventId, excluded?}`、`GET/POST /watches`；`GET /events?topicId=`；自动匹配由 `auto_topic_match` / include-exclude 服务计算。
 - **权限**：专题属于一个 scope，继承 scope/classification；编辑需 analyst/team_lead 范围权限；手工排除只影响该专题，不改变全局事件。
-- **当前基线**：列表/详情/创建/手工收录排除/归档/匹配已实现；条件构建器为简化表单，复杂嵌套条件可通过 API 配置。
+- **当前基线**：列表已增强为研究看板（活跃/已置顶结论/待复查/已归档统计、状态筛选、关键词筛选、范围/事件数/复查状态展示与站内新建专题表单）；详情、创建、手工收录排除、归档、匹配已实现；条件构建器为简化表单，复杂嵌套条件可通过 API 配置。
 
 ### 4.10 竞品监控 `/competitors`
 
@@ -250,7 +250,7 @@
 - **状态**：缺失值标未知；无事件时显示覆盖不足；实体名/别名命中但无权时统一不可用；对比不足 2 家时提示。
 - **数据/接口**：`GET/POST /entities`、`GET /entities/{id}`、`POST /compare {entityIds(2-4),windowDays?}`、`POST /watches`、`GET /events?entityId=`（事件过滤通过实体/关键词）。
 - **权限**：实体按 scope/classification 读权过滤；创建/合并实体需 analyst/reviewer 范围权限；跨范围同名实体不自动合并，禁止跨机密范围归并。
-- **当前基线**：实体列表/详情/产品树/事件时间线/关注/对比接口与页面已实现；来源覆盖列表展示为可选字段（缺数据时显示暂无覆盖信息）；自动实体消歧主要通过种子/人工候选，待进一步接入模型。
+- **当前基线**：实体列表/详情/产品树/事件时间线/关注/对比接口与页面已实现；列表增加按企业/产品/人物/主题的类型计数与筛选、别名展示和快速新建；来源覆盖列表展示为可选字段（缺数据时显示暂无覆盖信息）；自动实体消歧主要通过种子/人工候选，待进一步接入模型。
 
 ### 4.12 趋势雷达 `/trends`
 
@@ -284,7 +284,7 @@
 - **状态**：无通知空态；投递异常显示结果未知/失败原因与可执行动作（重试/联系管理员）；外部渠道未审批时不出现可发送假按钮。
 - **数据/接口**：`GET /inbox`、`POST /inbox/read {ids?/snapshot?}`、`GET /deliveries/{id}`、`POST /deliveries/{id}/retry`；`PATCH /rules/{id}` 暂停。
 - **权限**：仅收件人本人可读/已读；管理员查看投递运维仅见脱敏信息（不显示完整 Webhook/密钥/受限标题）；发前再次鉴权，撤权项不发。
-- **当前基线**：站内通知/已读快照/投递账本/静默与限额/失败状态已实现；外部渠道（飞书/企微/钉钉/邮件）真实适配器尚未接入，保持站内可用、外部明确失败/未配置。
+- **当前基线**：站内通知/已读快照/投递账本/静默与限额/失败状态已实现；通知中心增加按类型计数筛选、单条标记已读、投递详情查看、失败投递重试（结果未知禁止盲目重试）与暂停相关规则按钮；外部渠道（飞书/企微/钉钉/邮件）真实适配器尚未接入，保持站内可用、外部明确失败/未配置。
 
 ### 4.15 规则 `/rules`
 
@@ -362,7 +362,7 @@
 - **状态**：源失败显示最近错误与影响范围（覆盖缺口）；无来源时空态引导添加/导入目录；权限/登录挑战/授权过期明确提示暂停并换用授权 API；页面/结构变化转人工。
 - **数据/接口**：`GET/POST /sources`、`GET/PATCH /sources/{id}`、`POST /sources/preview`、`POST /sources/{id}/backfills`、`GET/POST/PATCH /packs`、`GET /packs/{id}/impact`、`/admin/sources`；worker `poll_source`/`dispatch_polling`；目录 `packages/sources/catalog.json`、`scripts/import_source_catalog.py`、`scripts/live_crawl.py`。
 - **权限**：admin/analyst 范围权限；来源配置属于运维，不自动赋予该源内容读取权；试取/抓取遵守白名单/协议/私网/大小/超时边界，不绕过登录/验证码。
-- **当前基线**：来源 CRUD/试取/补采/分组/源健康/worker 抓取/目录导入/78 源/实时爬取脚本已实现；页面级差异结构化抽取与全部来源批量导入 UI 为基线；真实易变页面需按站点条款配置。
+- **当前基线**：来源 CRUD/试取/补采/分组/源健康/worker 抓取/目录导入/78 源/实时爬取脚本已实现；管理端已接入来源目录面板：按四类频道/子类与关键词筛选、显示默认/需授权状态、批量导入当前频道（可选含 web_diff/定价页）、单条显式导入、结果与出站白名单提示，对应 `GET /sources/catalog`、`POST /sources/catalog/import`（权限/幂等/审计）；页面级差异结构化抽取待按站点条款配置。
 
 ### 4.23 系统设置 `/admin/settings`
 
@@ -463,7 +463,7 @@
 
 ## 10. 当前差距与优先级
 
-**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答、78 源目录/69 默认源与实时爬取、79 项后端测试、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
+**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答、78 源目录/69 默认源与实时爬取、80 项后端测试、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
 
 **待环境联调/后续迭代（按优先级）**：
 1. **P0 生产部署验证**：完整 Compose 镜像构建/启动、PostgreSQL 16 + pgvector、Redis/Celery worker/beat、Nginx TLS、真实备份/恢复 RPO/RTO 与容量压测。

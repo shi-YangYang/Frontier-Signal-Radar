@@ -19,6 +19,12 @@ const TYPE_OPTIONS = [
   { value: "person", label: "人物" },
   { value: "topic", label: "主题" },
 ];
+const TYPE_LABELS: Record<string, string> = {
+  company: "企业",
+  product: "产品",
+  person: "人物",
+  topic: "主题",
+};
 
 export default function EntitiesPage() {
   const { scopeId } = useSession();
@@ -26,6 +32,7 @@ export default function EntitiesPage() {
   const entities = useMemo(() => listOf(query.data), [query.data]);
   const [keyword, setKeyword] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [typeFilter, setTypeFilter] = useState("all");
   const [type, setType] = useState("company");
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
@@ -34,10 +41,17 @@ export default function EntitiesPage() {
   const [error, setError] = useState<string | null>(null);
 
   const filtered = entities.filter((entity) => {
+    const entityType = toText(entity.type);
+    if (typeFilter !== "all" && entityType !== typeFilter) return false;
     if (!keyword.trim()) return true;
     const haystack = `${toText(entity.canonicalName ?? entity.canonical_name ?? entity.name)} ${toText(entity.domain)}`.toLowerCase();
     return haystack.includes(keyword.trim().toLowerCase());
   });
+  const typeCounts = entities.reduce<Record<string, number>>((counts, entity) => {
+    const entityType = toText(entity.type, "topic");
+    counts[entityType] = (counts[entityType] ?? 0) + 1;
+    return counts;
+  }, {});
 
   const createEntity = async (event: FormEvent) => {
     event.preventDefault();
@@ -95,8 +109,22 @@ export default function EntitiesPage() {
           </CardContent>
         </Card>
       ) : null}
-      <div className="max-w-md">
-        <Input value={keyword} onChange={setKeyword} placeholder="筛选名称或域名" aria-label="筛选实体" leftIcon={<Search aria-hidden="true" />} />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {[{ value: "all", label: `全部 ${entities.length}` }, ...TYPE_OPTIONS.map((option) => ({ value: option.value, label: `${option.label} ${typeCounts[option.value] ?? 0}` }))].map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => setTypeFilter(option.value)}
+              className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${typeFilter === option.value ? "border-primary/50 bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto w-full max-w-xs">
+          <Input value={keyword} onChange={setKeyword} placeholder="筛选名称或域名" aria-label="筛选实体" leftIcon={<Search aria-hidden="true" />} />
+        </div>
       </div>
       {query.loading && !query.data ? <LoadingState label="正在读取实体…" rows={4} /> : query.error && !query.data ? <ErrorState error={query.error} onRetry={query.refresh} /> : filtered.length === 0 ? (
         <EmptyState icon={Building2} title={entities.length === 0 ? "当前范围还没有实体" : "没有匹配的实体"} description={entities.length === 0 ? "可以新建企业或产品实体，后续从事件与监控中沉淀时间线。" : "换一个关键词，或新建实体。"} action={<Button size="sm" onClick={() => setShowForm(true)}>新建实体</Button>} />
@@ -110,9 +138,12 @@ export default function EntitiesPage() {
                   <CardContent className="space-y-1.5 px-4">
                     <div className="flex items-start justify-between gap-2">
                       <h2 className="text-[15px] font-semibold leading-6 text-foreground group-hover:text-[var(--primary)]">{toText(entity.canonicalName ?? entity.canonical_name ?? entity.name, "未命名实体")}</h2>
-                      <span className="chip">{toText(entity.type, "实体")}</span>
+                      <span className="chip">{TYPE_LABELS[toText(entity.type)] ?? toText(entity.type, "实体")}</span>
                     </div>
                     <p className="text-xs text-muted-foreground">{toText(entity.domain, "未设置官网域名")}</p>
+                    {Array.isArray(entity.aliases) && entity.aliases.length > 0 ? (
+                      <p className="line-clamp-1 text-xs text-muted-foreground">别名：{entity.aliases.map((alias) => toText(alias)).join("、")}</p>
+                    ) : null}
                     {entity.description ? <p className="line-clamp-2 text-sm leading-6 text-muted-foreground">{toText(entity.description)}</p> : null}
                   </CardContent>
                 </Card>

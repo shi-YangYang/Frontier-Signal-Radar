@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, InlineAlert, LoadingState, StatusBadge } from "@/components/ui/feedback";
 import { FieldSelect, FormField, Input, Textarea } from "@/components/ui/form";
 import { PageHeader, PageStack, SectionHeading } from "@/components/ui/page";
+import { SourceCatalogPanel } from "@/components/source-catalog";
 import { ApiError, patch, post, toApiError, withQuery } from "@/lib/api";
 import { fmtDateTime, fmtRelative } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
@@ -187,6 +188,12 @@ export default function AdminSourcesPage() {
             <Button size="sm" className="h-9" onClick={() => setMode(mode === "create" ? "none" : "create")}><Plus className="size-3.5" aria-hidden="true" />添加来源</Button>
           </>
         }
+      />
+
+      <SourceCatalogPanel
+        scopeOptions={scopeOptions}
+        defaultScope={formScope}
+        onImported={() => listQuery.refresh()}
       />
 
       {mode === "preview" ? (

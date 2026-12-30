@@ -119,7 +119,7 @@ docker compose -f infra/docker-compose.yml --env-file infra/.env.example config 
 bash scripts/verify.sh        # 依次运行 API 测试、前端 typecheck/build、worker/shell 语法与 Compose 配置
 ```
 
-AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地验证已通过：API pytest（79 项）、前端 typecheck/build、空库 Alembic 升级、`bash scripts/verify.sh`，以及基线独立的独立验收（`spec-001`，返工后 PASS）。真实 OpenAI 兼容模型网关已使用凭据引用完成实测（见[模型接入](docs/model-integration.md)），密钥不入仓库。逐项生产验收仍如实记录在该文件：OIDC/LDAP、外部通知渠道、含 PostgreSQL/Redis/Celery 的完整 Compose 栈、真实备份恢复演练与容量验证仍**需要环境联调**；AC-53（模型评测与切换流程）尚未完成。已核实的 69 个默认可接入订阅源/API（四类频道共 78 个来源）见[消息源调研](docs/source-research.md) 与 `packages/sources/catalog.json`；`scripts/live_crawl.py` 支持带浏览器请求头与域名限速的实时爬取。
+AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地验证已通过：API pytest（80 项）、前端 typecheck/build、空库 Alembic 升级、`bash scripts/verify.sh`，以及基线独立的独立验收（`spec-001`，返工后 PASS）。真实 OpenAI 兼容模型网关已使用凭据引用完成实测（见[模型接入](docs/model-integration.md)），密钥不入仓库。逐项生产验收仍如实记录在该文件：OIDC/LDAP、外部通知渠道、含 PostgreSQL/Redis/Celery 的完整 Compose 栈、真实备份恢复演练与容量验证仍**需要环境联调**；AC-53（模型评测与切换流程）尚未完成。已核实的 69 个默认可接入订阅源/API（四类频道共 78 个来源）见[消息源调研](docs/source-research.md) 与 `packages/sources/catalog.json`；`scripts/live_crawl.py` 支持带浏览器请求头与域名限速的实时爬取。
 
 ## 项目结构
 
