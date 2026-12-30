@@ -6,6 +6,7 @@ import io
 import os
 import re
 from datetime import date, datetime, time, timedelta, timezone
+from html import escape as html_escape
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -58,12 +59,13 @@ from ..models import (
     Task,
     User,
 )
-from ..policy import can_action, can_read, readable_condition, scope_ancestors, visible_scope_ids
+from ..policy import can_action, can_read, readable_condition, scope_ancestors, user_memberships, visible_scope_ids
 from ..security import ApiError, get_current_user, safe_filename
-from ..serializers import edition_dict, export_dict, report_dict, template_dict
+from ..serializers import edition_dict, export_dict, report_dict
 
 router = APIRouter()
-FORMATS = {"markdown", "csv"}
+FORMATS = {"markdown", "csv", "html", "pdf"}
+EXPORT_EXTENSIONS = {"markdown": "md", "csv": "csv", "html": "html", "pdf": "pdf"}
 CADENCES = {"daily", "weekly", "monthly"}
 PUBLISHED_STATES = {"published", "corrected", "withdrawn", "superseded"}
 DEFAULT_SECTIONS = [
@@ -73,6 +75,87 @@ DEFAULT_SECTIONS = [
     {"key": "actions", "title": "待办", "body": ""},
     {"key": "sources", "title": "来源与缺口", "body": ""},
 ]
+DEFAULT_TEMPLATE_SECTIONS = [
+    {"key": "summary", "title": "摘要"},
+    {"key": "changes", "title": "关键变化"},
+    {"key": "impacts", "title": "影响与假设"},
+    {"key": "competitors", "title": "竞品对比"},
+    {"key": "actions", "title": "待办"},
+    {"key": "sources", "title": "来源与缺口"},
+]
+
+
+def _template_dict(template: ReportTemplate) -> dict:
+    return {
+        "id": template.id,
+        "name": template.name,
+        "kind": template.kind,
+        "sections": template.sections or [],
+        "scopeId": template.scope_id,
+        "createdAt": iso(template.created_at),
+        "updatedAt": iso(template.updated_at),
+    }
+
+
+def _can_manage_templates(db: DBSession, user, scope_id: str) -> bool:
+    if user is None or user.status != "active":
+        return False
+    if "admin" in (user.roles or []):
+        return True
+    scope = db.get(Scope, scope_id)
+    if scope is None or scope_id not in visible_scope_ids(db, user):
+        return False
+    if has_scope_lead_role(db, user, scope_id):
+        return True
+    ancestors = scope_ancestors(db, scope_id)
+    if scope.kind in ("company", "personal"):
+        eligible = {scope.id}
+    else:
+        eligible = {item.id for item in ancestors if item.kind != "company"}
+    if any(
+        m.scope_id in eligible and m.role in ("analyst", "team_lead", "reviewer")
+        for m in user_memberships(db, user.id)
+    ):
+        return True
+    return can_action(db, user, scope_id, "report:publish")
+
+
+def _normalize_template_sections(value: Any) -> List[dict]:
+    if not isinstance(value, list):
+        raise validation_error("sections", "sections 必须是数组。", "type_error")
+    if not value:
+        raise validation_error("sections", "模板至少需要一个章节。", "required")
+    if len(value) > 50:
+        raise validation_error("sections", "模板章节不能超过 50 个。", "too_many")
+    out: List[dict] = []
+    for idx, item in enumerate(value):
+        if isinstance(item, str):
+            title = item.strip()
+            if not title:
+                raise validation_error("sections", "章节标题不能为空。", "required")
+            key = f"section-{idx + 1}"
+        elif isinstance(item, dict):
+            raw_key = item.get("key")
+            if raw_key is None or (isinstance(raw_key, str) and not raw_key.strip()):
+                key = f"section-{idx + 1}"
+            elif isinstance(raw_key, str):
+                key = raw_key.strip()
+            else:
+                raise validation_error("sections", "章节 key 必须是字符串。", "type_error")
+            raw_title = item.get("title")
+            if raw_title is None or (isinstance(raw_title, str) and not raw_title.strip()):
+                raise validation_error("sections", "章节 title 不能为空。", "required")
+            if not isinstance(raw_title, str):
+                raise validation_error("sections", "章节 title 必须是字符串。", "type_error")
+            title = raw_title.strip()
+        else:
+            raise validation_error("sections", "每个章节必须是字符串或对象。", "type_error")
+        if len(key) > 80:
+            raise validation_error("sections", "章节 key 长度不能超过 80。", "too_long")
+        if len(title) > 200:
+            raise validation_error("sections", "章节标题长度不能超过 200。", "too_long")
+        out.append({"key": key, "title": title})
+    return out
 
 
 def _audience(db: DBSession, report: Report, edition: ReportEdition) -> Tuple[str, str]:
@@ -219,20 +302,36 @@ def _validate_audience(db: DBSession, user, report: Report, scope_id: Optional[s
 def _normalize_sections(value: Any) -> List[dict]:
     if not isinstance(value, list):
         raise validation_error("sections", "sections 必须是数组。", "type_error")
+    if len(value) > 100:
+        raise validation_error("sections", "sections 最多 100 个章节。", "too_many")
     out = []
-    for idx, item in enumerate(value[:100]):
+    for idx, item in enumerate(value):
         if not isinstance(item, dict):
             raise validation_error("sections", "每个章节必须是对象。", "type_error")
         cleaned = dict(item)
-        cleaned.setdefault("key", item.get("key") or f"section-{idx + 1}")
-        cleaned.setdefault("title", item.get("title") or f"章节 {idx + 1}")
+        key = item.get("key")
+        if key is None or (isinstance(key, str) and not key.strip()):
+            key = f"section-{idx + 1}"
+        title = item.get("title")
+        if title is None or (isinstance(title, str) and not title.strip()):
+            title = f"章节 {idx + 1}"
         if "body" not in item:
-            cleaned["body"] = item.get("content") or item.get("text") or ""
-        cleaned.setdefault("body", "")
-        if not isinstance(cleaned["title"], str) or not isinstance(cleaned["body"], str):
+            body = item.get("content") if item.get("content") is not None else item.get("text")
+            if body is None:
+                body = ""
+        else:
+            body = item.get("body")
+        if not isinstance(key, str) or not isinstance(title, str) or not isinstance(body, str):
             raise validation_error("sections", "章节标题与正文必须是字符串。", "type_error")
-        if len(cleaned["body"]) > 100000:
+        if len(key) > 100:
+            raise validation_error("sections", "章节 key 过长。", "too_long")
+        if len(title) > 500:
+            raise validation_error("sections", "章节标题过长。", "too_long")
+        if len(body) > 100000:
             raise validation_error("sections", "单个章节正文过长。", "too_long")
+        cleaned["key"] = key
+        cleaned["title"] = title
+        cleaned["body"] = body
         out.append(cleaned)
     return out
 
@@ -270,7 +369,137 @@ def _apply_edition_fields(db: DBSession, user, report: Report, edition: ReportEd
 def list_templates(request: Request, user=Depends(get_current_user), db: DBSession = Depends(get_db)):
     visible = visible_scope_ids(db, user)
     templates = [t for t in db.scalars(select(ReportTemplate).order_by(ReportTemplate.created_at.asc())).all() if t.scope_id in visible]
-    return wrap({"items": [template_dict(t) for t in templates], "total": len(templates)}, request)
+    return wrap({"items": [_template_dict(t) for t in templates], "total": len(templates)}, request)
+
+
+@router.post("/reports/templates")
+@router.post("/templates")
+def create_template(
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    name = require_text(data, "name", "模板名称", 120)
+    raw_kind = data.get("kind")
+    if raw_kind is None or (isinstance(raw_kind, str) and not raw_kind.strip()):
+        kind = "weekly"
+    else:
+        kind = require_text(data, "kind", "模板类型", 20)
+    raw_sections = data.get("sections")
+    sections = copy.deepcopy(DEFAULT_TEMPLATE_SECTIONS) if raw_sections is None else _normalize_template_sections(raw_sections)
+    scope_id = pick(data, "scopeId", "scope_id")
+    if scope_id:
+        scope_id = str(scope_id)
+        if db.get(Scope, scope_id) is None:
+            raise validation_error("scopeId", "范围不存在。", "invalid")
+        if not _can_manage_templates(db, user, scope_id):
+            raise ApiError(403, "FORBIDDEN", "需要管理员或该范围的模板管理权限。")
+    else:
+        ordered_scopes = db.scalars(select(Scope).order_by(Scope.created_at.asc())).all()
+        candidates = [s.id for s in ordered_scopes if _can_manage_templates(db, user, s.id)]
+        if not candidates:
+            raise ApiError(403, "FORBIDDEN", "需要管理员或该范围的模板管理权限。")
+        scope_id = candidates[0]
+        if "admin" in (user.roles or []):
+            company = next((s.id for s in ordered_scopes if s.kind == "company"), None)
+            if company:
+                scope_id = company
+
+    def handler():
+        template = ReportTemplate(name=name, kind=kind, sections=sections, scope_id=scope_id)
+        db.add(template)
+        db.flush()
+        audit_event(
+            db, request, user, "report.template.create", "report_template", template.id,
+            scope_id=scope_id, diff={"name": name, "kind": kind, "sectionCount": len(sections)},
+        )
+        db.commit()
+        return wrap(_template_dict(template), request), 201
+
+    return idempotent(db, user, request, "report.template.create", data, handler)
+
+
+@router.patch("/reports/templates/{template_id}")
+@router.patch("/templates/{template_id}")
+def update_template(
+    template_id: str,
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    template = db.get(ReportTemplate, template_id)
+    if template is None:
+        raise ApiError(404, "NOT_FOUND", "报告模板不存在。")
+    is_admin = "admin" in (user.roles or [])
+    if not is_admin and template.scope_id not in visible_scope_ids(db, user):
+        raise ApiError(404, "NOT_FOUND", "报告模板不存在。")
+    if not _can_manage_templates(db, user, template.scope_id):
+        raise ApiError(403, "FORBIDDEN", "需要管理员或该范围的模板管理权限。")
+    fields = [key for key in ("name", "kind", "sections") if key in data]
+    if not fields:
+        raise validation_error("body", "没有可更新的字段。", "empty")
+    new_name = require_text(data, "name", "模板名称", 120) if "name" in data else None
+    new_kind = require_text(data, "kind", "模板类型", 20) if "kind" in data else None
+    new_sections = _normalize_template_sections(data["sections"]) if "sections" in data else None
+
+    def handler():
+        changed = []
+        if new_name is not None:
+            template.name = new_name
+            changed.append("name")
+        if new_kind is not None:
+            template.kind = new_kind
+            changed.append("kind")
+        if new_sections is not None:
+            template.sections = new_sections
+            changed.append("sections")
+        audit_event(
+            db, request, user, "report.template.update", "report_template", template.id,
+            scope_id=template.scope_id,
+            diff={
+                "fields": changed, "name": template.name, "kind": template.kind,
+                "sectionCount": len(template.sections or []),
+            },
+        )
+        db.commit()
+        return wrap(_template_dict(template), request), 200
+
+    return idempotent(db, user, request, f"report.template.update:{template.id}", data, handler)
+
+
+@router.delete("/reports/templates/{template_id}")
+@router.delete("/templates/{template_id}")
+def delete_template(
+    template_id: str,
+    request: Request,
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    template = db.get(ReportTemplate, template_id)
+    if template is None:
+        raise ApiError(404, "NOT_FOUND", "报告模板不存在。")
+    is_admin = "admin" in (user.roles or [])
+    if not is_admin and template.scope_id not in visible_scope_ids(db, user):
+        raise ApiError(404, "NOT_FOUND", "报告模板不存在。")
+    if not _can_manage_templates(db, user, template.scope_id):
+        raise ApiError(403, "FORBIDDEN", "需要管理员或该范围的模板管理权限。")
+    in_use = int(db.scalar(select(func.count(Report.id)).where(Report.template_id == template.id)) or 0)
+    if in_use > 0:
+        raise ApiError(409, "TEMPLATE_IN_USE", "模板正被报告引用，无法删除。")
+    scope_id = template.scope_id
+    name = template.name
+    kind = template.kind
+    db.delete(template)
+    audit_event(
+        db, request, user, "report.template.delete", "report_template", template_id,
+        scope_id=scope_id, diff={"name": name, "kind": kind},
+    )
+    db.commit()
+    return wrap({"id": template_id, "deleted": True}, request)
 
 
 @router.get("/reports")
@@ -779,11 +1008,12 @@ def report_action(
 # ---------------------------------------------------------------------------
 
 
-def _schedule_dict(schedule: ReportSchedule) -> dict:
+def _schedule_dict(schedule: ReportSchedule, report: Optional[Report] = None) -> dict:
     return {
         "id": schedule.id, "reportId": schedule.report_id, "cadence": schedule.cadence, "timezone": schedule.timezone,
         "windowKey": schedule.window_key, "nextRunAt": iso(schedule.next_run_at), "lastRunAt": iso(schedule.last_run_at),
         "enabled": schedule.enabled, "scopeId": schedule.scope_id, "createdAt": iso(schedule.created_at), "updatedAt": iso(schedule.updated_at),
+        "reportTitle": report.title if report is not None else None,
     }
 
 
@@ -801,10 +1031,16 @@ def list_schedules(request: Request, reportId: Optional[str] = None, user=Depend
         if not _can_view_report(db, user, report):
             raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
         rows = db.scalars(select(ReportSchedule).where(ReportSchedule.report_id == report.id).order_by(ReportSchedule.created_at.desc())).all()
+        items = [_schedule_dict(s, report) for s in rows]
     else:
-        rows = [s for s in db.scalars(select(ReportSchedule).order_by(ReportSchedule.created_at.desc())).all()
-                if (lambda r: r is not None and _can_view_report(db, user, r))(db.get(Report, s.report_id))]
-    return wrap({"items": [_schedule_dict(s) for s in rows], "total": len(rows)}, request)
+        rows = db.scalars(select(ReportSchedule).order_by(ReportSchedule.created_at.desc())).all()
+        items = []
+        for schedule in rows:
+            report = db.get(Report, schedule.report_id)
+            if report is None or not _can_view_report(db, user, report):
+                continue
+            items.append(_schedule_dict(schedule, report))
+    return wrap({"items": items, "total": len(items)}, request)
 
 
 @router.post("/schedules")
@@ -852,21 +1088,12 @@ def create_schedule(
         db.flush()
         audit_event(db, request, user, "report.schedule.create", "report_schedule", schedule.id, scope_id=report.scope_id, diff={"reportId": report.id, "cadence": cadence, "timezone": tz_name})
         db.commit()
-        return wrap(_schedule_dict(schedule), request), 201
+        return wrap(_schedule_dict(schedule, report), request), 201
 
     return idempotent(db, user, request, "report.schedule.create", data, handler)
 
 
-@router.post("/schedules/{schedule_id}/run")
-def run_schedule(
-    schedule_id: str,
-    request: Request,
-    payload: dict = Body(default={}),
-    user=Depends(get_current_user),
-    db: DBSession = Depends(get_db),
-):
-    data = body_dict(payload)
-    schedule = found_or_404(db.get(ReportSchedule, schedule_id))
+def _schedule_report_for_user(db: DBSession, user, schedule: ReportSchedule) -> Report:
     report = _get_report_or_404(db, schedule.report_id)
     if schedule.scope_id != report.scope_id:
         raise ApiError(404, "NOT_FOUND", "内容不可用或无权访问。")
@@ -884,7 +1111,93 @@ def run_schedule(
             object_id=report.id,
         )
     ):
-        raise ApiError(403, "FORBIDDEN", "没有运行该报告计划的权限。")
+        raise ApiError(403, "FORBIDDEN", "只有报告所有者、作者或团队负责人可以管理定时计划。")
+    return report
+
+
+@router.patch("/schedules/{schedule_id}")
+def update_schedule(
+    schedule_id: str,
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    schedule = found_or_404(db.get(ReportSchedule, schedule_id))
+    report = _schedule_report_for_user(db, user, schedule)
+    if not any(key in data for key in ("enabled", "cadence", "timezone")):
+        raise validation_error("body", "没有可更新的字段。", "empty")
+    new_enabled = parse_bool(data.get("enabled")) if "enabled" in data else None
+    new_cadence = None
+    if "cadence" in data:
+        new_cadence = str(data.get("cadence") or "")
+        if new_cadence not in CADENCES:
+            raise validation_error("cadence", "cadence 必须是 daily、weekly 或 monthly。", "invalid")
+    new_timezone = None
+    if "timezone" in data:
+        new_timezone = str(data.get("timezone") or "").strip()
+        try:
+            ZoneInfo(new_timezone)
+        except Exception:
+            raise validation_error("timezone", "时区无效。", "invalid")
+
+    def handler():
+        changed = []
+        if new_enabled is not None:
+            schedule.enabled = new_enabled
+            changed.append("enabled")
+        if new_cadence is not None:
+            schedule.cadence = new_cadence
+            changed.append("cadence")
+        if new_timezone is not None:
+            schedule.timezone = new_timezone
+            changed.append("timezone")
+        audit_event(
+            db, request, user, "report.schedule.update", "report_schedule", schedule.id,
+            scope_id=report.scope_id,
+            diff={
+                "reportId": report.id, "fields": changed, "enabled": schedule.enabled,
+                "cadence": schedule.cadence, "timezone": schedule.timezone,
+            },
+        )
+        db.commit()
+        return wrap(_schedule_dict(schedule, report), request), 200
+
+    return idempotent(db, user, request, f"report.schedule.update:{schedule.id}", data, handler)
+
+
+@router.delete("/schedules/{schedule_id}")
+def delete_schedule(
+    schedule_id: str,
+    request: Request,
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    schedule = found_or_404(db.get(ReportSchedule, schedule_id))
+    report = _schedule_report_for_user(db, user, schedule)
+    report_id = report.id
+    scope_id = report.scope_id
+    db.delete(schedule)
+    audit_event(
+        db, request, user, "report.schedule.delete", "report_schedule", schedule_id,
+        scope_id=scope_id, diff={"reportId": report_id},
+    )
+    db.commit()
+    return wrap({"id": schedule_id, "deleted": True}, request)
+
+
+@router.post("/schedules/{schedule_id}/run")
+def run_schedule(
+    schedule_id: str,
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    data = body_dict(payload)
+    schedule = found_or_404(db.get(ReportSchedule, schedule_id))
+    report = _schedule_report_for_user(db, user, schedule)
     tz_name = schedule.timezone or "Asia/Shanghai"
     zone = ZoneInfo(tz_name)
     local_date_raw = data.get("localDate") or data.get("local_date")
@@ -901,7 +1214,7 @@ def run_schedule(
         current = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
         if schedule.window_key == window_key:
             return wrap({
-                "schedule": _schedule_dict(schedule), "reportId": report.id,
+                "schedule": _schedule_dict(schedule, report), "reportId": report.id,
                 "edition": _safe_edition_payload(db, user, report, current) if current else None,
                 "created": False, "deduplicated": True, "windowKey": window_key, "published": False,
             }, request), 200
@@ -914,7 +1227,7 @@ def run_schedule(
             audit_event(db, request, user, "report.schedule.run", "report_schedule", schedule.id, scope_id=report.scope_id, diff={"windowKey": window_key, "created": False, "existingDraft": True, "published": False})
             db.commit()
             return wrap({
-                "schedule": _schedule_dict(schedule), "reportId": report.id,
+                "schedule": _schedule_dict(schedule, report), "reportId": report.id,
                 "edition": _safe_edition_payload(db, user, report, current), "created": False, "deduplicated": False,
                 "existingDraft": True, "windowKey": window_key, "published": False,
                 "note": "已有未提交草稿，不再重复生成；未审批不会自动发布。",
@@ -948,7 +1261,7 @@ def run_schedule(
         audit_event(db, request, user, "report.schedule.run", "report_schedule", schedule.id, scope_id=report.scope_id, diff={"windowKey": window_key, "created": True, "editionId": new_edition.id, "rev": new_edition.rev, "published": False})
         db.commit()
         return wrap({
-            "schedule": _schedule_dict(schedule), "reportId": report.id, "edition": _safe_edition_payload(db, user, report, new_edition),
+            "schedule": _schedule_dict(schedule, report), "reportId": report.id, "edition": _safe_edition_payload(db, user, report, new_edition),
             "report": _safe_report_payload(db, user, report), "created": True, "deduplicated": False, "existingDraft": False,
             "windowKey": window_key, "published": False,
             "note": "已生成草稿，需经另一名审核人批准并发布，未审批不会自动发布。",
@@ -969,6 +1282,131 @@ def _csv_safe(value: Any) -> str:
     return text
 
 
+def _render_html_export(
+    db: DBSession,
+    report: Report,
+    export: ReportExport,
+    edition: ReportEdition,
+    target: ReportEdition,
+    target_scope_id: str,
+    target_classification: str,
+    scope,
+    watermark: str,
+    notice: Optional[str],
+    operator_email: str,
+) -> str:
+    author = db.get(User, target.author_id) if target.author_id else None
+    approver = db.get(User, target.approver_id) if target.approver_id else None
+    author_label = (
+        f"{author.display_name} <{author.email}>" if author is not None else (target.author_id or "")
+    )
+    approver_label = (
+        f"{approver.display_name} <{approver.email}>" if approver is not None else (target.approver_id or "")
+    )
+    operator_label = operator_email or export.user_id or ""
+    exported_at = iso(export.created_at) or ""
+    published_at = iso(target.published_at) or ""
+    scope_label = f"{scope.name if scope is not None else target_scope_id} / {target_classification}"
+
+    def esc(value: Any) -> str:
+        return html_escape("" if value is None else str(value), quote=True)
+
+    title_html = esc(target.title)
+    meta_items = [
+        ("标题", target.title),
+        ("版本", f"v{target.rev}（状态 {target.status}；导出版本 v{edition.rev} 原状态 {edition.status}）"),
+        ("范围/密级", scope_label),
+        ("作者", author_label),
+        ("审批人", approver_label),
+        ("操作者", operator_label),
+        ("导出时间", exported_at),
+        ("发布时间", published_at),
+        ("水印", watermark),
+    ]
+    meta_rows = "".join(
+        f"<tr><th>{esc(label)}</th><td>{esc(value)}</td></tr>" for label, value in meta_items
+    )
+    sections_html = []
+    for section in target.sections or []:
+        section_title = esc(section.get("title") or section.get("key") or "章节")
+        raw_body = section.get("body")
+        body_text = "" if raw_body is None else str(raw_body)
+        body_html = esc(body_text).replace("\n", "<br>\n")
+        sections_html.append(
+            f'<section class="section"><h2>{section_title}</h2><div class="body">{body_html}</div></section>'
+        )
+    notice_html = f'<div class="notice">{esc(notice)}</div>' if notice else ""
+    css = """
+@page { size: A4; margin: 16mm 14mm; }
+* { box-sizing: border-box; }
+html { background: #ffffff; }
+body { margin: 0; padding: 32px 36px 48px; color: #142338; background: #ffffff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.7; }
+.report-header { border-bottom: 2px solid #0958C7; padding-bottom: 16px; margin-bottom: 20px; }
+.eyebrow { color: #526277; font-size: 12px; letter-spacing: 0.08em; margin-bottom: 6px; }
+h1 { margin: 0 0 10px; font-size: 26px; line-height: 1.35; color: #142338; word-break: break-word; }
+.watermark { color: #526277; font-size: 11px; line-height: 1.5; word-break: break-all; }
+.notice { margin: 0 0 18px; padding: 10px 14px; border-left: 4px solid #915300; background: #fff8e8; color: #5c3a00; white-space: pre-wrap; word-break: break-word; }
+table.meta { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 12px; }
+table.meta th { width: 92px; text-align: left; vertical-align: top; padding: 6px 10px 6px 0; color: #526277; font-weight: 600; white-space: nowrap; }
+table.meta td { padding: 6px 0; color: #142338; word-break: break-word; border-bottom: 1px solid #e6edf5; }
+.section { margin: 0 0 22px; break-inside: avoid; }
+.section h2 { margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid #dbe5f0; font-size: 18px; line-height: 1.4; color: #142338; }
+.section .body { white-space: normal; word-break: break-word; color: #142338; }
+.report-footer { margin-top: 36px; padding-top: 12px; border-top: 1px solid #dbe5f0; color: #526277; font-size: 11px; line-height: 1.5; word-break: break-all; }
+@media print { body { padding: 0; } .section { break-inside: avoid; } }
+"""
+    document = [
+        "<!doctype html>",
+        '<html lang="zh-CN">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>{title_html}</title>",
+        f"<style>{css}</style>",
+        "</head>",
+        "<body>",
+        '<header class="report-header">',
+        '<div class="eyebrow">导出报告</div>',
+        f"<h1>{title_html}</h1>",
+        f'<div class="watermark">水印：{esc(watermark)}</div>',
+        "</header>",
+        notice_html,
+        f'<table class="meta">{meta_rows}</table>',
+        '<main class="sections">',
+        "".join(sections_html),
+        "</main>",
+        f'<footer class="report-footer">水印：{esc(watermark)} · 导出时间：{esc(exported_at)}</footer>',
+        "</body>",
+        "</html>",
+    ]
+    return "\n".join(document)
+
+
+def _render_pdf(html: str) -> bytes:
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as exc:
+        raise ApiError(503, "PDF_RENDERER_UNAVAILABLE", "PDF 渲染器不可用，请稍后重试或改用 HTML 导出。", retryable=True) from exc
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(html, wait_until="load")
+                pdf = page.pdf(
+                    format="A4",
+                    print_background=True,
+                    margin={"top": "16mm", "bottom": "16mm", "left": "14mm", "right": "14mm"},
+                )
+            finally:
+                browser.close()
+    except Exception as exc:
+        raise ApiError(503, "PDF_RENDERER_UNAVAILABLE", "PDF 渲染器不可用，请稍后重试或改用 HTML 导出。", retryable=True) from exc
+    if not pdf or not bytes(pdf).startswith(b"%PDF-"):
+        raise ApiError(503, "PDF_RENDERER_UNAVAILABLE", "PDF 渲染器不可用，请稍后重试或改用 HTML 导出。", retryable=True)
+    return bytes(pdf)
+
+
 def _render_export(db: DBSession, report: Report, export: ReportExport, edition: ReportEdition, target: ReportEdition, operator_email: str) -> str:
     scope_id, classification = _audience(db, report, target)
     scope = db.get(Scope, scope_id)
@@ -979,6 +1417,11 @@ def _render_export(db: DBSession, report: Report, export: ReportExport, edition:
     notice = None
     if superseded:
         notice = f"原导出版本 v{edition.rev} 已被更正版本 v{target.rev} 取代；以下为更正版本内容，旧版状态保留用于追溯。"
+    if export.format in ("html", "pdf"):
+        return _render_html_export(
+            db, report, export, edition, target, scope_id, classification, scope,
+            watermark, notice, operator_email,
+        )
     if export.format == "csv":
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
@@ -1015,6 +1458,18 @@ def _render_export(db: DBSession, report: Report, export: ReportExport, edition:
     return "\n".join(lines)
 
 
+def _effective_export_target(db: DBSession, report: Report, edition: ReportEdition) -> ReportEdition:
+    if edition.status == "superseded" and edition.merged_into_edition_id:
+        corrected = db.get(ReportEdition, edition.merged_into_edition_id)
+        if corrected is not None and corrected.status in ("published", "corrected", "withdrawn"):
+            return corrected
+        if corrected is None:
+            corrected = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
+            if corrected is not None and corrected.status in ("published", "corrected", "withdrawn"):
+                return corrected
+    return edition
+
+
 @router.post("/exports")
 def create_export(
     request: Request,
@@ -1028,7 +1483,7 @@ def create_export(
         raise validation_error("editionId", "editionId 不能为空。", "required")
     fmt = str(data.get("format") or "markdown").lower()
     if fmt not in FORMATS:
-        raise validation_error("format", "format 必须是 markdown 或 csv。", "invalid")
+        raise validation_error("format", "format 必须是 markdown、csv、html 或 pdf。", "invalid")
     edition = found_or_404(db.get(ReportEdition, str(edition_id)))
     report = _get_report_or_404(db, edition.report_id)
     scope_id, classification = _audience(db, report, edition)
@@ -1043,7 +1498,7 @@ def create_export(
         now = utcnow()
         scope = db.get(Scope, scope_id)
         watermark = f"{scope.name if scope else scope_id}/{classification}/v{edition.rev}/{now.isoformat()}/{user.email}"
-        filename = safe_filename(f"report-{report.id}-v{edition.rev}.{ 'md' if fmt == 'markdown' else 'csv' }")
+        filename = safe_filename(f"report-{report.id}-v{edition.rev}.{EXPORT_EXTENSIONS[fmt]}")
         export = ReportExport(
             edition_id=edition.id, format=fmt, user_id=user.id, scope_id=scope_id,
             classification=classification, watermark=watermark, filename=filename,
@@ -1060,20 +1515,59 @@ def create_export(
     return idempotent(db, user, request, "report.export", data, handler)
 
 
+@router.get("/exports")
+def list_exports(
+    request: Request,
+    editionId: Optional[str] = None,
+    limit: int = 50,
+    user=Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
+    limit_value = limit_param(limit, default=50)
+    stmt = select(ReportExport).order_by(ReportExport.created_at.desc(), ReportExport.id.desc())
+    if editionId:
+        stmt = stmt.where(ReportExport.edition_id == editionId)
+    readable_items = []
+    for export in db.scalars(stmt).all():
+        edition = db.get(ReportEdition, export.edition_id)
+        if edition is None:
+            continue
+        report = db.get(Report, edition.report_id)
+        if report is None:
+            continue
+        target = _effective_export_target(db, report, edition)
+        scope_id, classification = _audience(db, report, target)
+        if not can_read(
+            db,
+            user,
+            scope_id=scope_id,
+            classification=classification,
+            owner_id=report.owner_id,
+            object_type="report",
+            object_id=report.id,
+        ):
+            continue
+        readable_items.append({
+            "id": export.id,
+            "editionId": export.edition_id,
+            "format": export.format,
+            "fileName": export.filename,
+            "filename": export.filename,
+            "watermark": export.watermark,
+            "createdAt": iso(export.created_at),
+            "createdById": export.user_id,
+            "status": "available",
+        })
+    items = readable_items[:limit_value]
+    return wrap({"items": items, "total": len(readable_items)}, request)
+
+
 @router.get("/exports/{export_id}/download")
 def download_export(export_id: str, request: Request, user=Depends(get_current_user), db: DBSession = Depends(get_db)):
     export = found_or_404(db.get(ReportExport, export_id))
     edition = found_or_404(db.get(ReportEdition, export.edition_id))
     report = _get_report_or_404(db, edition.report_id)
-    target = edition
-    if edition.status == "superseded" and edition.merged_into_edition_id:
-        corrected = db.get(ReportEdition, edition.merged_into_edition_id)
-        if corrected is not None and corrected.status in ("published", "corrected", "withdrawn"):
-            target = corrected
-        elif corrected is None:
-            corrected = db.get(ReportEdition, report.current_edition_id) if report.current_edition_id else None
-            if corrected is not None and corrected.status in ("published", "corrected", "withdrawn"):
-                target = corrected
+    target = _effective_export_target(db, report, edition)
     scope_id, classification = _audience(db, report, target)
     # Re-authorize on every download using the current/corrected edition's audience scope/classification.
     if not can_read(db, user, scope_id=scope_id, classification=classification, owner_id=report.owner_id, object_type="report", object_id=report.id):
@@ -1083,8 +1577,26 @@ def download_export(export_id: str, request: Request, user=Depends(get_current_u
     operator = db.get(User, export.user_id)
     operator_email = operator.email if operator else ""
     content = _render_export(db, report, export, edition, target, operator_email)
-    media_type = "text/csv" if export.format == "csv" else "text/markdown"
-    filename = safe_filename(export.filename or f"report-{report.id}-v{target.rev}.{'csv' if export.format == 'csv' else 'md'}")
+    if export.format == "pdf":
+        try:
+            rendered = _render_pdf(content)
+        except Exception as exc:
+            raise ApiError(503, "PDF_RENDERER_UNAVAILABLE", "PDF 渲染器不可用，请稍后重试或改用 HTML 导出。", retryable=True) from exc
+        if not isinstance(rendered, (bytes, bytearray)) or not bytes(rendered).startswith(b"%PDF-"):
+            raise ApiError(503, "PDF_RENDERER_UNAVAILABLE", "PDF 渲染器不可用，请稍后重试或改用 HTML 导出。", retryable=True)
+        response_content: Any = bytes(rendered)
+        media_type = "application/pdf"
+    elif export.format == "html":
+        response_content = content.encode("utf-8")
+        media_type = "text/html"
+    elif export.format == "csv":
+        response_content = content
+        media_type = "text/csv"
+    else:
+        response_content = content
+        media_type = "text/markdown"
+    version_name = {"pdf": "pdf", "html": "html", "csv": "csv"}.get(export.format, "md")
+    filename = safe_filename(export.filename or f"report-{report.id}-v{target.rev}.{version_name}")
     audit_event(
         db, request, user, "report.export_download", "report_export", export.id, scope_id=scope_id,
         diff={"reportId": report.id, "sourceEditionId": edition.id, "servedEditionId": target.id, "sourceStatus": edition.status, "servedStatus": target.status, "format": export.format},
@@ -1100,4 +1612,4 @@ def download_export(export_id: str, request: Request, user=Depends(get_current_u
     }
     if target.id != edition.id:
         headers["X-Superseded-By"] = target.id
-    return Response(content=content, media_type=media_type, headers=headers)
+    return Response(content=response_content, media_type=media_type, headers=headers)

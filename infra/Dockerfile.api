@@ -8,6 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONPATH=/app \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     FSR_STORAGE_DIR=/app/data/files
 
 WORKDIR /app
@@ -18,7 +19,9 @@ RUN groupadd --system --gid 10001 fsr \
 
 # 依赖层单独缓存；psycopg 驱动 requirements 未包含，在此额外安装，不改 apps/api/requirements.txt。
 COPY apps/api/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt "psycopg[binary]==3.2.3"
+RUN pip install --no-cache-dir -r /app/requirements.txt "psycopg[binary]==3.2.3" \
+    && python -m playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 # 镜像布局：apps/api 的内容平铺到 /app（app/、alembic/、alembic.ini 等）。
 COPY apps/api/ /app/

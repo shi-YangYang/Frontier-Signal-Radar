@@ -451,6 +451,20 @@ def my_history(request: Request, limit: int = 30, user=Depends(get_current_user)
     return wrap(_history_for(db, user, limit=limit_value), request)
 
 
+@router.delete("/me/history")
+def clear_my_history(request: Request, user=Depends(get_current_user), db: DBSession = Depends(get_db)):
+    rows = db.scalars(select(Reading).where(Reading.user_id == user.id)).all()
+    deleted = len(rows)
+    for row in rows:
+        db.delete(row)
+    audit_event(
+        db, request, user, "me.history.delete", "reading", user.id,
+        diff={"deleted": deleted},
+    )
+    db.commit()
+    return wrap({"deleted": deleted}, request)
+
+
 @router.get("/me/preferences")
 def get_my_preferences(request: Request, user=Depends(get_current_user), db: DBSession = Depends(get_db)):
     pref = get_preference(db, user)
