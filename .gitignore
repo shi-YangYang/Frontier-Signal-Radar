@@ -1,15 +1,37 @@
-.data/
-.env
-.env.local.ps1
-.npm-cache/
-.tmp/
-.x-browser-profile/
-.x-browser-public-profile/
-data/
-dist/
-dist-web/
-node_modules/
-wechat-bridge/.state
-wechat-bridge/node_modules/
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
 
+# Node / Next
+node_modules/
+apps/web/node_modules/
+apps/web/.next/
+apps/web/out/
+apps/web/next-env.d.ts
+*.tsbuildinfo
+
+# Runtime data
+.env
+.env.local
+infra/.env
+data/
+*.sqlite
+*.sqlite3
+apps/api/data/
+apps/web/.env.local
+
+# Build / artifacts
+dist/
+coverage/
+playwright-report/
+test-results/
+
+# OS / editor
 .DS_Store
+.idea/
+.vscode/

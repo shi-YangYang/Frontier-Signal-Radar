@@ -1,0 +1,68 @@
+{
+  "fictional": true,
+  "tz": "Asia/Shanghai",
+  "sources": [
+    {
+      "id": "evd-1",
+      "originFamily": "o1",
+      "published": "2026-06-12T09:00:00+08:00",
+      "text": "白桦云公告：云舟标准版批处理单价从每千次 10 元调至 8 元，7 月 1 日生效。"
+    },
+    {
+      "id": "evd-2",
+      "originFamily": "o1",
+      "published": "2026-06-12T09:06:00+08:00",
+      "text": "媒体甲转述白桦云公告。"
+    },
+    {
+      "id": "evd-3",
+      "originFamily": "o1",
+      "published": "2026-06-12T09:06:00+08:00",
+      "text": "媒体乙转载同一公告。"
+    }
+  ],
+  "initialExpected": {
+    "events": 1,
+    "reportsFromSources": 3,
+    "independentOrigins": 1,
+    "deltaPct": -20
+  },
+  "profile": {
+    "id": "product-r1",
+    "team": "team-product",
+    "focus": "云舟标准版批处理费用"
+  },
+  "authorizedTeamAnalysis": {
+    "eventRevision": "event-b1-r1",
+    "language": "zh-CN",
+    "headline": "白桦云下调云舟标准版批处理价格",
+    "facts": [
+      {
+        "statement": "白桦云公告称标准版批处理价格将由每千次 10 元调至 8 元，计划 7 月 1 日生效。",
+        "evidenceIds": [
+          "evd-1"
+        ]
+      }
+    ],
+    "impacts": [
+      {
+        "profileRevision": "product-r1",
+        "hypothesis": "按量费用可能下降 20%。",
+        "condition": "调用量不变，现行合同按公开价格计费。",
+        "check": "核实合同折扣和适用地区。",
+        "evidenceIds": [
+          "evd-1"
+        ]
+      }
+    ],
+    "unresolved": [
+      "企业合同是否同步调价？"
+    ]
+  },
+  "laterCorrection": {
+    "id": "evd-1-r2",
+    "supersedes": "evd-1",
+    "change": "生效日改为 8 月 1 日",
+    "expected": "生成新修订，原引文标记过期，复核受影响任务，向仍有读权的原收件人更正一次。"
+  }
+}
