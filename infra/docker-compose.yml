@@ -1,7 +1,7 @@
 # FSR 本地/单机生产栈。使用方式（在仓库根目录）：
-#   cp infra/.env.example infra/.env
-#   # 修改 FSR_SECRET_KEY / POSTGRES_PASSWORD / FSR_ADMIN_PASSWORD 等
-#   docker compose -f infra/docker-compose.yml up -d --build
+#   make env                    # 首次生成 infra/.env（也可手动复制 .env.example 后编辑）
+#   # 按需修改 FSR_ENV / 密钥 / 模型 / 域名等配置
+#   make up                     # 等价于 docker compose --env-file infra/.env -f infra/docker-compose.yml up -d --build
 # 入口：http://localhost:8080（FSR_HTTP_PORT 可改）；Nginx 将 /api/ 与 /health 代理到 API，其余到 Web。
 # 所有带 :- 的变量都有本地默认值，缺失 .env 也能通过 `docker compose config`。
 name: fsr

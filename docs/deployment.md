@@ -4,31 +4,42 @@
 
 ## 1. 前置条件
 
-- Docker Engine 24+，Docker Compose v2（建议 2.24+，以支持 `env_file.required: false`；启用 BuildKit，默认已启用）。`Dockerfile.*.dockerignore` 为 BuildKit 专用忽略文件。
+- Docker Engine 24+，Docker Compose v2（建议 2.24+，以支持 `env_file.required: false`；启用 BuildKit，默认已启用）以及仓库根目录统一入口所需的 `make`。`Dockerfile.*.dockerignore` 为 BuildKit 专用忽略文件。
 - 域名（生产）、TLS 证书与 HTTPS 终结（云负载均衡/网关，或自行启用 Nginx 443）。
 - 宿主机端口：默认 `8080`（HTTP 预览）与 `8443`（预留给 443 映射，可改）；数据库/Redis/API/Web 端口默认不映射到宿主机。
 - 资源建议：≥ 4 vCPU / 8 GB 内存 / 40 GB 磁盘（试运行档，容量需按实际负载压测）。
 
 ## 2. 快速启动本地栈
 
+在仓库根目录执行：
+
+```bash
+make up       # 首次自动从 infra/.env.example 生成 infra/.env 并随机化本地密钥，然后构建并启动
+make admin    # 交互输入密码，创建首个管理员（默认 admin@frontier.local）
+curl -fsS http://localhost:8080/health
+```
+
+- 首次启动说明：`make up` 会把 `infra/.env.example` 复制为 `infra/.env`，并为 `FSR_SECRET_KEY` 与 `POSTGRES_PASSWORD` 生成随机值；`infra/.env` 已被 Git 忽略。如想先修改配置，可执行 `make env`，编辑 `infra/.env` 后再 `make up`；已有 `.env` 仍含占位密钥时脚本会拒绝启动。
+- 等价的手工 Compose 命令（不用 `make` 时）：
+
 ```bash
 cp infra/.env.example infra/.env
 # 编辑 infra/.env：至少替换 FSR_SECRET_KEY 与 POSTGRES_PASSWORD；不要提交该文件
-docker compose -f infra/docker-compose.yml up -d --build
-docker compose -f infra/docker-compose.yml ps
+docker compose --env-file infra/.env -f infra/docker-compose.yml up -d --build
+docker compose --env-file infra/.env -f infra/docker-compose.yml ps
 curl -fsS http://localhost:8080/health
 ```
 
 - 成功标志：`postgres`、`redis`、`api`、`worker`、`beat`、`web`、`nginx` 均为 `running`，且带健康检查的服务为 `healthy`；`/health` 返回 API 健康响应；浏览器打开 <http://localhost:8080> 进入登录页（未登录访问业务页面跳转登录）。
 - 容器启动顺序：`postgres`/`redis` 健康 → `api` 执行 `alembic upgrade head` 后启动 Uvicorn → `worker`/`beat`/`web` 等 `api` 健康后启动 → `nginx` 等 `api`/`web` 健康。
-- 首次使用无账号：按第 5 节创建管理员；演示数据按第 6 节显式开启（生产默认关闭）。
+- 首次使用无账号：运行 `make admin` 创建管理员（详见第 6 节）；演示数据按第 6 节显式开启（生产默认关闭）。
 - 常用运维命令（均在仓库根目录执行）：
 
 ```bash
-docker compose -f infra/docker-compose.yml logs -f api worker beat
-docker compose -f infra/docker-compose.yml exec api python -m app.seed
-docker compose -f infra/docker-compose.yml down            # 停止，保留数据卷
-docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（危险，仅测试环境）
+make logs                                                  # api worker beat（SERVICES 可覆盖）
+make admin                                                 # 创建首个管理员（EMAIL 可覆盖）
+make down                                                  # 停止，保留数据卷
+docker compose --env-file infra/.env -f infra/docker-compose.yml down -v   # 删除数据卷（危险，仅测试环境）
 ```
 
 ## 3. 生产配置必填项
@@ -68,7 +79,7 @@ docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（�
 ## 5. 数据库迁移
 
 - API 容器入口 `/usr/local/bin/fsr-entrypoint-api.sh` 在启动 Uvicorn 前执行 `alembic upgrade head`（失败重试 10 次，每次 3 秒）。
-- 手动执行（容器内）：`docker compose -f infra/docker-compose.yml exec api alembic upgrade head`
+- 手动执行（容器内）：`docker compose --env-file infra/.env -f infra/docker-compose.yml exec api alembic upgrade head`
 - 本地非容器：`.venv/bin/alembic -c apps/api/alembic.ini upgrade head`
 - Compose 设置 `FSR_AUTO_CREATE=0`，不依赖 `create_all`；测试环境才使用 `create_all`。迁移脚本位于 `apps/api/alembic/versions/`。
 
@@ -77,7 +88,11 @@ docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（�
 **创建首个管理员（推荐）**：数据库为空时执行（密码从环境变量或交互终端读取，不会打印）：
 
 ```bash
-docker compose -f infra/docker-compose.yml exec api \
+make admin
+# 或指定邮箱：
+make admin EMAIL=admin@frontier.local
+# 不使用 make 时：
+docker compose --env-file infra/.env -f infra/docker-compose.yml exec api \
   python scripts/create_admin.py --email admin@frontier.local
 # 或：docker compose ... exec -e FSR_ADMIN_PASSWORD='<强口令>' api python scripts/create_admin.py --email ...
 ```
@@ -87,7 +102,9 @@ docker compose -f infra/docker-compose.yml exec api \
 **演示数据（仅测试/演示环境）**：`FSR_DEMO_DATA=1` 或运行中心策略 `features.demoData=true`（数据库策略，下次启动/种子时生效）才会写入虚构的白桦云/云舟情景与 7 个演示账号：
 
 ```bash
-docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
+make demo
+# 不使用 make 时：
+docker compose --env-file infra/.env -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
   python scripts/seed_demo.py
 ```
 
@@ -125,7 +142,7 @@ docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
 
 ```bash
 mkdir -p backups
-docker compose -f infra/docker-compose.yml exec -T postgres \
+docker compose --env-file infra/.env -f infra/docker-compose.yml exec -T postgres \
   pg_dump -U "${POSTGRES_USER:-fsr}" -d "${POSTGRES_DB:-fsr}" -Fc > "backups/fsr-db-$(date +%Y%m%d%H%M).dump"
 docker run --rm -v fsr_fsrdata:/data:ro -v "$PWD/backups":/backup alpine \
   tar czf "/backup/fsr-files-$(date +%Y%m%d%H%M).tgz" -C /data .
@@ -146,7 +163,7 @@ docker run --rm -v fsr_fsrdata:/data:ro -v "$PWD/backups":/backup alpine \
 ## 9. 健康检查
 
 - API：`GET /health`（存活）与 `GET /ready`（就绪，数据库不可用时 503），同时提供 `/api/v1/health`、`/api/v1/ready`；容器内 `http://127.0.0.1:8000/health`，经 Nginx `http://localhost:8080/health`。
-- Compose：`docker compose -f infra/docker-compose.yml ps`；Postgres `pg_isready`、Redis `redis-cli ping`、Web `GET /`、Nginx `GET /health` 均配置了健康检查。
+- Compose：`docker compose --env-file infra/.env -f infra/docker-compose.yml ps`；Postgres `pg_isready`、Redis `redis-cli ping`、Web `GET /`、Nginx `GET /health` 均配置了健康检查。
 - 运行中心（管理员）：`/admin/ops` 查看轮询、队列、投递、模型用量、备份与审计（依赖后端接口）。
 - 指标与告警阈值见 [`docs/operations.md`](operations.md)。
 
@@ -155,8 +172,8 @@ docker run --rm -v fsr_fsrdata:/data:ro -v "$PWD/backups":/backup alpine \
 **升级**：
 
 1. 阅读变更与迁移说明；备份数据库、`fsrdata` 卷与 `infra/.env`。
-2. 拉取/构建新镜像（建议先打旧镜像 tag 便于回退）：`docker compose -f infra/docker-compose.yml build`。
-3. 在维护窗口执行 `docker compose -f infra/docker-compose.yml up -d`；API 入口自动执行迁移，观察健康检查与日志。
+2. 拉取/构建新镜像（建议先打旧镜像 tag 便于回退）：`docker compose --env-file infra/.env -f infra/docker-compose.yml build`。
+3. 在维护窗口执行 `docker compose --env-file infra/.env -f infra/docker-compose.yml up -d`；API 入口自动执行迁移，观察健康检查与日志。
 4. 验证 `/health`、登录、今日/事件/搜索/规则预演/投递等关键路径；记录版本与验收结果。
 
 **回滚**：
@@ -166,6 +183,13 @@ docker run --rm -v fsr_fsrdata:/data:ro -v "$PWD/backups":/backup alpine \
 - 失败时先停止 `worker`/`beat` 防止继续投递，再处理 API 与数据。
 
 ## 11. 纯本地开发（不使用 Docker）
+
+```bash
+make install      # 创建 .venv、安装 API 依赖并执行 npm ci
+make dev          # 迁移 SQLite，同时启动 API :8000 与 Web :3000
+```
+
+等价的逐进程命令：
 
 ```bash
 python3 -m venv .venv
@@ -180,9 +204,9 @@ npm --prefix apps/web run dev                                    # http://127.0.
 ```
 
 - Compose 的 API 镜像默认通过 Debian 软件源安装 `chromium`、`fonts-noto-cjk`、`fonts-liberation`（不依赖 Playwright CDN），运行时优先使用 `FSR_CHROMIUM_EXECUTABLE` 或 `/usr/bin/chromium`；若不需要 PDF，可设 `INSTALL_PDF_BROWSER=0` 构建（如 `INSTALL_PDF_BROWSER=0 docker compose ... build api`），此时 PDF 导出明确返回 503 `PDF_RENDERER_UNAVAILABLE`，Markdown/CSV/HTML 仍可用。
-- 或一键：`bash scripts/dev-up.sh`（使用 `.venv`、SQLite 默认 `./data/fsr.sqlite3`，同时启动 API 与 Web；`FSR_API_BASE_URL` 默认指向本地 API）。
+- 一键启动：`make dev`（调用 `scripts/dev-up.sh`，使用 `.venv`、SQLite 默认 `./data/fsr.sqlite3`，同时启动 API 与 Web；`FSR_API_BASE_URL` 默认指向本地 API）。
 - 本地 `.env` 可选（仓库根或进程环境）；不设时使用后端默认值（SQLite、`offline-rules`、无外网、无外部渠道）。
-- 校验：`bash scripts/verify.sh`（后端 pytest、前端 typecheck/build、worker 语法、shell 语法、Compose 配置）。
+- 校验：`make test`（等价于 `bash scripts/verify.sh`：后端 pytest、前端 typecheck/build、worker 语法、shell 语法、Compose 配置）。
 - 注意：本机若为 Python 3.9 + LibreSSL 可能缺少 `hashlib.scrypt`；后端已提供 PBKDF2 回退（可用时仍优先 scrypt），或使用 Docker 的 Python 3.11 镜像。
 
 ## 12. 已知未在本地验证 / 待联调项

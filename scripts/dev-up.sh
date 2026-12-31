@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 纯本地开发启动（不使用 Docker）：API（uvicorn --reload）+ Web（next dev）。
 # 默认使用 .venv、SQLite（apps/api 默认 ./data/fsr.sqlite3）与本地端口 8000/3000。
-# 需要完整栈（Postgres/Redis/Worker/Beat/Nginx）请使用：
-#   cp infra/.env.example infra/.env && docker compose -f infra/docker-compose.yml up -d --build
+# 需要完整栈（Postgres/Redis/Worker/Beat/Nginx）请在仓库根目录使用：
+#   make up
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

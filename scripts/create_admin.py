@@ -6,7 +6,7 @@
 
 用法：
     .venv/bin/python scripts/create_admin.py --email admin@frontier.local
-    docker compose -f infra/docker-compose.yml exec api python scripts/create_admin.py --email admin@frontier.local
+    docker compose --env-file infra/.env -f infra/docker-compose.yml exec api python scripts/create_admin.py --email admin@frontier.local
 """
 
 from __future__ import annotations

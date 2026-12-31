@@ -20,7 +20,7 @@
 ## 2. 日志与 traceId
 
 - API 响应 `meta.traceId` / 错误 `error.traceId` 用于关联请求；审计日志 `audit_logs.trace_id` 记录同一链路。工单/告警请附 traceId、发生时间（UTC）、用户/对象 ID（勿附正文或凭据）。
-- 组件日志：`docker compose -f infra/docker-compose.yml logs --since 30m api worker beat web nginx postgres redis`；Compose 默认 `json-file`，单文件 10MB、保留 3 个。
+- 组件日志：`docker compose --env-file infra/.env -f infra/docker-compose.yml logs --since 30m api worker beat web nginx postgres redis`；Compose 默认 `json-file`，单文件 10MB、保留 3 个。
 - 禁止写入日志的内容：密码/哈希、会话令牌、Cookie、完整 Webhook/渠道地址、模型与渠道密钥、用户提问与私有笔记、受限正文。`audit.sanitize` 会脱敏常见敏感键；worker 审计只记计数与状态。
 - 审计查询：管理员/审计员在运行中心查看；重点动作 `source.poll`、`event.analyze`、`maintenance.retention`、`report.scheduled_draft`、`ops.restore_drill` 及 API 写入的治理动作。
 

@@ -16,14 +16,14 @@
 | Workers 语法 | `.venv/bin/python -m py_compile workers/*.py` | 通过 |
 | Workers 同步逻辑（临时 SQLite） | 临时冒烟脚本（未入库）：首采 7 天/100 条与 `historical`/`liveSince`、重复调度跳过、连续 3 次失败置 `error`、分析缓存与人工修订保护、复用共享 delivery service（即时 `delivered` + Inbox + 回执、多规则合并、越权/外部渠道不发送、in_app 渠道成员展开、静默 digest `scheduled` 及到期汇总）、遗留投递发前鉴权/外部 `failed`/`unknown` 不重试、1/5/30 分钟退避与 `dead`、报告同窗口防重与次周新草稿、保留期清理与 `retention.hold`、恢复演练记录、`dispatch_polling` 入队选择 | 全部断言通过（不替代 `tests/api` 验收）；冒烟中发现的共享 digest 去重问题已反馈后端并复测通过 |
 | Compose 配置 | `docker compose -f infra/docker-compose.yml --env-file infra/.env.example config` | 退出码 0，服务/变量/健康检查解析正常 |
-| Shell 脚本语法 | `bash -n scripts/verify.sh scripts/dev-up.sh infra/docker-entrypoint-api.sh` | 通过 |
+| Shell 脚本语法 | `bash -n scripts/verify.sh scripts/dev-up.sh scripts/stack.sh infra/docker-entrypoint-api.sh` | 通过 |
 | 文档链接 | README 中英文相对链接存在性检查脚本 | 通过（见交付报告） |
-| 后端 pytest | `.venv/bin/python -m pytest tests/api -q` | **238 passed in 51.33s**（27 个测试模块；较基线 80 项新增 158 项：模型增强 16、渠道适配 23、OIDC 42、报告/运维 6、外部规则流 6、种子/目录容器兼容 2、备份完整性 2、LDAP 27、模型评测 10、真实传输 18、搜索容量 1、本地模型故障 1、内容质量与频道分类 3、旧目录回收 1；2 条 ldap3/pyasn1 弃用警告） |
+| 后端 pytest | `.venv/bin/python -m pytest tests/api -q` | **238 passed in 56.45s**（27 个测试模块；较基线 80 项新增 158 项：模型增强 16、渠道适配 23、OIDC 42、报告/运维 6、外部规则流 6、种子/目录容器兼容 2、备份完整性 2、LDAP 27、模型评测 10、真实传输 18、搜索容量 1、本地模型故障 1、内容质量与频道分类 3、旧目录回收 1；2 条 ldap3/pyasn1 弃用警告） |
 | 并发幂等复跑 | `.venv/bin/python -m pytest tests/api/test_rework_idempotency_reports.py::test_concurrent_report_idempotency_creates_one_resource -q` 连续 5 次 | 5/5 通过（每次 1 passed，约 0.7s；5 并发同 key 同 body 只创建 1 份报告，无 500，同键异体 409） |
 | 前端 typecheck/build | `npm --prefix apps/web run typecheck` / `build` | 通过（本轮集成：typecheck 退出 0；build 退出 0，31 条路由构建成功，新增 `/portal`、报告模板/计划/导出面板、AI 分析建议卡、运维指标与投递面板） |
 | Alembic 空库升级与检查 | `FSR_DATABASE_URL=sqlite:////tmp/fsr_rework3_mig.sqlite3 .venv/bin/alembic -c apps/api/alembic.ini upgrade head` + `alembic check`；隔离 Compose 的 PostgreSQL 16 容器启动时执行 `alembic upgrade head` | 通过；SQLite 初始迁移 `0a943aa6c2ad` 到达 head 且 `alembic check` 无待生成迁移；PostgreSQL 16（pgvector 镜像）迁移成功并完成演示种子与管理员创建 |
 | 差异格式检查 | `git diff --check` | 退出码 0，无尾随空格/冲突标记 |
-| 全量验证脚本 | `bash scripts/verify.sh` | `verify: ALL CHECKS PASSED`（API 238 passed、Web typecheck/build、Workers py_compile、Shell 语法、Compose config） |
+| 全量验证脚本 | `make test`（或 `bash scripts/verify.sh`） | `verify: ALL CHECKS PASSED`（API 238 passed、Web typecheck/build、Workers py_compile、Shell 语法、Compose config） |
 | 真实模型网关 | `.venv/bin/python scripts/check_model.py --live`；隔离演示库 `POST /api/v1/answers` | 通过：`opencode-go` + `deepseek-v4.1-flash` 使用本机凭据引用（`dsh:OPENCODE_GO_API_KEY`，未写入仓库）真实调用成功；问答返回 `degraded=false`、引用 `evd-1`/`evd-2`，`AnalysisRun` 记录 tokens/cost/耗时；mock 测试覆盖引文校验、修复重试、数字不符与降级。详见 `docs/model-integration.md` |
 | 模型化事件分析与影响 | `tests/api/test_ai_enrichment.py`（16 项） | 通过：`POST /events/{id}/analysis` 生成摘要/事实提案，`POST /events/{id}/impacts/generate` 按画像生成条件化影响；证据/数字校验、一次修复重试、失败降级、预算暂停 503、越权 404、`link_only` 不进模型、`AnalysisRun` 记录与提示注入文本不作为指令均已覆盖；不自动修改或发布事件 |
 | 真实外部通知渠道适配器 | `tests/api/test_channel_adapters.py`（23 项） | 通过：飞书/企微/钉钉加签/Bark/通用 Webhook/SMTP 的 payload、业务码、重试/unknown/dead 状态机；渠道审批/启停/撤销审批自动停用（409/422/403）、密钥/URL/审计脱敏、SSRF/白名单拦截；worker 真实适配器发送与回执、unknown 不自动重试已覆盖 |
@@ -165,7 +165,7 @@ npm --prefix apps/web run build
 
 # 基础设施/脚本
 docker compose -f infra/docker-compose.yml --env-file infra/.env.example config -q
-bash -n scripts/verify.sh scripts/dev-up.sh infra/docker-entrypoint-api.sh
+bash -n scripts/verify.sh scripts/dev-up.sh scripts/stack.sh infra/docker-entrypoint-api.sh
 
 # 一键（可 SKIP_API=1 / SKIP_WEB=1 / SKIP_COMPOSE=1）
 bash scripts/verify.sh

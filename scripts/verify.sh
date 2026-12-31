@@ -52,7 +52,7 @@ if [[ "${SKIP_WORKERS:-0}" != "1" ]]; then
     echo "-- FAILED: workers/*.py 不存在" >&2
     failures=$((failures + 1))
   fi
-  step "Shell syntax (scripts + infra)" bash -n scripts/verify.sh scripts/dev-up.sh
+  step "Shell syntax (scripts + infra)" bash -n scripts/verify.sh scripts/dev-up.sh scripts/stack.sh
   if [[ -f "infra/docker-entrypoint-api.sh" ]]; then
     if ! bash -n infra/docker-entrypoint-api.sh; then
       echo "-- FAILED: bash -n infra/docker-entrypoint-api.sh" >&2

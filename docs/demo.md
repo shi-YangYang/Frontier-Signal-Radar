@@ -6,8 +6,7 @@
 
 ```bash
 # Docker Compose 栈（首次启动后执行一次；重复执行幂等）
-docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
-  python scripts/seed_demo.py
+make demo
 
 # 本地开发
 FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py
@@ -69,4 +68,4 @@ FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py
 - **演示来源是虚构域名**（`*.example`）且默认出站白名单为空：若同时启用 beat，worker 会按真实失败语义记录轮询失败并在 3 次后把演示来源置为 `error`。这是预期的降级表现，不是种子数据损坏；演示内容不依赖再次联网采集。需要安静演示时可暂停演示来源或仅启动 `api/web/nginx`（不启用 `beat`）。
 - **演示口令是公开固定值**：只用于本地/演示环境，禁止用于生产或公网实例。
 - **清理演示数据**：生产切换 `FSR_DEMO_DATA=0` 并关闭演示数据策略后，由管理员删除演示账号/事件/报告等（或重建空库）；本基线不自动清理。
-- **重置演示环境**：`docker compose -f infra/docker-compose.yml down -v` 后重新 `up -d --build` 并再次执行种子命令（仅限可丢弃的本地环境）。
+- **重置演示环境**：执行 `docker compose --env-file infra/.env -f infra/docker-compose.yml down -v` 后重新 `make up` 并执行 `make demo`（仅限可丢弃的本地环境）。
