@@ -20,13 +20,15 @@ RUN groupadd --system --gid 10001 fsr \
 
 # 依赖层单独缓存；psycopg 驱动 requirements 未包含，在此额外安装，不改 apps/api/requirements.txt。
 COPY apps/api/requirements.txt /app/requirements.txt
-# 默认安装 PDF 导出所需的 Chromium；受限网络或不需要 PDF 时可用
+# 默认通过 Debian 软件源安装系统 Chromium 与中文字体（不依赖 Playwright CDN）；
+# 受限网络或不需要 PDF 时可用
 #   docker compose -f infra/docker-compose.yml build --build-arg INSTALL_PDF_BROWSER=0 api
 # 跳过安装（此时 PDF 导出接口会明确返回 503 PDF_RENDERER_UNAVAILABLE，HTML/Markdown/CSV 仍可用）。
 ARG INSTALL_PDF_BROWSER=1
-RUN pip install --no-cache-dir -r /app/requirements.txt "psycopg[binary]==3.2.3" \
-    && if [ "${INSTALL_PDF_BROWSER}" = "1" ]; then \
-        python -m playwright install --with-deps chromium \
+RUN pip install --no-cache-dir -r /app/requirements.txt "psycopg[binary]==3.2.3"
+RUN if [ "${INSTALL_PDF_BROWSER}" = "1" ]; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-liberation \
         && rm -rf /var/lib/apt/lists/*; \
     fi
 

@@ -44,6 +44,22 @@ x-fsr-env: &fsr-env
   FSR_OIDC_TOKEN_ENDPOINT: ${FSR_OIDC_TOKEN_ENDPOINT:-}
   FSR_OIDC_JWKS_URI: ${FSR_OIDC_JWKS_URI:-}
   FSR_OIDC_USERINFO_ENDPOINT: ${FSR_OIDC_USERINFO_ENDPOINT:-}
+  FSR_DIRECTORY_ENABLED: ${FSR_DIRECTORY_ENABLED:-false}
+  FSR_LDAP_SERVER_URL: ${FSR_LDAP_SERVER_URL:-}
+  FSR_LDAP_BIND_DN: ${FSR_LDAP_BIND_DN:-}
+  FSR_LDAP_BIND_PASSWORD_REF: ${FSR_LDAP_BIND_PASSWORD_REF:-}
+  FSR_LDAP_BASE_DN: ${FSR_LDAP_BASE_DN:-}
+  FSR_LDAP_USER_FILTER: ${FSR_LDAP_USER_FILTER:-(objectClass=inetOrgPerson)}
+  FSR_LDAP_EMAIL_ATTRIBUTE: ${FSR_LDAP_EMAIL_ATTRIBUTE:-mail}
+  FSR_LDAP_NAME_ATTRIBUTE: ${FSR_LDAP_NAME_ATTRIBUTE:-displayName}
+  FSR_LDAP_SUBJECT_ATTRIBUTE: ${FSR_LDAP_SUBJECT_ATTRIBUTE:-entryDN}
+  FSR_LDAP_SCOPE_MAPPINGS: ${FSR_LDAP_SCOPE_MAPPINGS:-[]}
+  FSR_LDAP_ADMIN_GROUP: ${FSR_LDAP_ADMIN_GROUP:-}
+  FSR_LDAP_ALLOWED_DOMAINS: ${FSR_LDAP_ALLOWED_DOMAINS:-}
+  FSR_LDAP_AUTO_PROVISION: ${FSR_LDAP_AUTO_PROVISION:-true}
+  FSR_LDAP_DISABLE_MISSING: ${FSR_LDAP_DISABLE_MISSING:-true}
+  FSR_LDAP_MAX_USERS: ${FSR_LDAP_MAX_USERS:-5000}
+  FSR_LDAP_TIMEOUT_SECONDS: ${FSR_LDAP_TIMEOUT_SECONDS:-5}
   FSR_MODEL_ENABLED: ${FSR_MODEL_ENABLED:-false}
   FSR_MODEL_PROVIDER: ${FSR_MODEL_PROVIDER:-}
   FSR_MODEL_BASE_URL: ${FSR_MODEL_BASE_URL:-}
@@ -222,7 +238,9 @@ services:
       web:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      # Default config answers over HTTP; TLS config redirects HTTP to HTTPS and may use a
+      # private/self-signed cert on an internal loopback, so accept either scheme locally.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health || wget --no-check-certificate -q -O /dev/null https://127.0.0.1/health"]
       interval: 20s
       timeout: 5s
       retries: 6

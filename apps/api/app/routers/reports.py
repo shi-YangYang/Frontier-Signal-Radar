@@ -1382,6 +1382,18 @@ table.meta td { padding: 6px 0; color: #142338; word-break: break-word; border-b
     return "\n".join(document)
 
 
+def _chromium_launch_options() -> Dict[str, Any]:
+    """Prefer a configured/system Chromium (needed in slim containers) then Playwright's bundle."""
+    explicit = (os.environ.get("FSR_CHROMIUM_EXECUTABLE") or "").strip()
+    candidates = [explicit] if explicit else [
+        "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome",
+    ]
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return {"executable_path": candidate}
+    return {}
+
+
 def _render_pdf(html: str) -> bytes:
     try:
         from playwright.sync_api import sync_playwright
@@ -1389,7 +1401,7 @@ def _render_pdf(html: str) -> bytes:
         raise ApiError(503, "PDF_RENDERER_UNAVAILABLE", "PDF 渲染器不可用，请稍后重试或改用 HTML 导出。", retryable=True) from exc
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            browser = playwright.chromium.launch(headless=True, **_chromium_launch_options())
             try:
                 page = browser.new_page()
                 page.set_content(html, wait_until="load")
