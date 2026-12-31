@@ -17,7 +17,7 @@
 
 - **信息分类**：`ai_dev` 人工智能与开发工具、`hardtech` 硬科技与前沿科学、`product_business` 产品与商业、`industry` 我的行业（可编辑）。
 - **核心对象**：来源分组（Source Pack）负责组织来源；专题（Topic）组织研究问题与事件；订阅规则（Rule）决定何时通知谁；原始资讯（Post）/事件（Event）/影响分析（Impact）各自有版本与权限。三者不互相替代。
-- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 173 项 API 测试（20 个测试模块）已落地；真实模型问答/事件分析/影响生成、78 个来源目录与实时爬取脚本、六类外部通知适配器、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录均已实现；真实 IdP、真实渠道凭据、LDAP/目录同步、完整 Compose/PostgreSQL/Redis 实栈、容量与 AC-53 模型评测仍需环境联调或尚未完成。
+- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 175 项 API 测试（21 个测试模块）已落地；真实模型问答/事件分析/影响生成、78 个来源目录与实时爬取脚本、六类外部通知适配器、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录均已实现；隔离 Compose 栈（PostgreSQL 16 + Redis/Celery + Nginx/Web/API）已实际构建启动并通过迁移、种子、真实任务投递与浏览器冒烟；真实 IdP、真实渠道凭据、LDAP/目录同步、生产 TLS、镜像内 Chromium、备份恢复、容量与 AC-53 模型评测仍需环境联调或尚未完成。
 
 ## 1. 产品定位与体验目标
 
@@ -459,14 +459,14 @@
 | F12 | 协作与行动 | `/events/:id` 评论/任务、`/tasks` | comments、tasks、TaskHistory | 限域评论/乐观锁/阻塞/结论依据/转交/复开已测；到期汇总 UI 待增强 |
 | F13 | 简报与报告 | `/reports` | reports/actions/templates/schedules/exports | 审阅/自审拦截/受众校验/版本/更正/定时防重/模板 CRUD/Markdown/CSV/HTML/PDF 导出/水印/撤权已测；富文本编辑与真实邮件外发待做 |
 | F14 | 治理与运营 | `/admin/review`、`/admin/ops`、`/admin/settings` | governance、ops_extra、audit、usage、backups | 审计脱敏/预算/小团队隐藏/备份演练记录/策略运行时/投递与 Prometheus 指标接口已测；真实 pg 备份与外部监控接入待联调 |
-| F15 | 运维与连续性 | `/admin/ops`、部署配置 | Compose/Nginx/Dockerfile/Alembic/CI/scripts | 配置校验/迁移/单测/降级已通过；完整栈/容量/恢复演练需环境联调 |
+| F15 | 运维与连续性 | `/admin/ops`、部署配置 | Compose/Nginx/Dockerfile/Alembic/CI/scripts | 隔离 Compose 整套栈已实际构建启动并验证 PostgreSQL 迁移/种子、Redis/Celery 投递、Nginx/Web/API 与浏览器冒烟；生产 TLS、备份恢复与容量待环境联调 |
 
 ## 10. 当前差距与优先级
 
-**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成、78 源目录/69 默认源与实时爬取、六类外部通知适配器与规则投递流、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE 登录、Prometheus/投递运维接口、173 项后端测试（20 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
+**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成、78 源目录/69 默认源与实时爬取、六类外部通知适配器与规则投递流、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE 登录、Prometheus/投递运维接口、175 项后端测试（21 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
 
 **待环境联调/后续迭代（按优先级）**：
-1. **P0 生产部署验证**：完整 Compose 镜像构建/启动、PostgreSQL 16 + pgvector、Redis/Celery worker/beat、Nginx TLS、真实备份/恢复 RPO/RTO 与容量压测。
+1. **P0 生产部署验证**：隔离 Compose 镜像构建/启动、PostgreSQL 16 + pgvector、Redis/Celery worker/beat 与浏览器冒烟已完成；仍需在生产环境验证 Nginx TLS、可访问 CDN 时镜像内置 Chromium 构建、真实备份/恢复 RPO/RTO 与容量压测。
 2. **P0 安全与身份**：真实 OIDC IdP 联调、LDAP/企业目录同步、权限矩阵回归、敏感动作再认证/审批引用、真实渠道密钥管理联调。
 3. **P1 外部投递与来源**：飞书/企微/钉钉/Bark/Webhook/邮件的真实凭据与断网回执演练、X 官方 API/Reddit OAuth/付费数据源、官网定价与竞品页结构化 diff（按条款授权）。
 4. **P1 AI 能力**：自动翻译、pgvector/中文全文索引、模型评测集与切换回退（AC-53）、流式输出与预算细化。

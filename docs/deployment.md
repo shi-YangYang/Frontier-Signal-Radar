@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、workers SQLite 冒烟、后端 pytest（173 项，20 个测试模块）、前端 typecheck/build、空 SQLite 库 Alembic 升级、真实 PDF 渲染与 `scripts/verify.sh`；**尚未在本机实际构建镜像、启动整套栈或在 PostgreSQL/Redis 上联调**；首次部署请按下方步骤在目标环境验证并记录结果（见 `docs/acceptance-status.md` 的「需环境联调」）。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（175 项，21 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、启动 PostgreSQL 16(pgvector)+Redis+worker/beat+Web+API+Nginx 整套栈，完成迁移/种子、浏览器核心页面、渠道审批/规则选择、Celery 真实任务投递与 API 集成验证（详见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：Playwright Chromium 在内置镜像中的下载（本机受限网络下改用 `INSTALL_PDF_BROWSER=0` 构建，PDF 由本机 Chromium 单独验证）、生产 TLS、真实 IdP/渠道凭据、备份恢复与容量。
 
 ## 1. 前置条件
 
@@ -177,6 +177,7 @@ npm --prefix apps/web run dev                                    # http://127.0.
 .venv/bin/python -m playwright install chromium                  # PDF 导出所需浏览器（API 镜像已内置）
 ```
 
+- Compose 的 API 镜像默认执行 `playwright install --with-deps chromium`；若构建环境无法访问 Playwright CDN 或不需要 PDF，可设 `INSTALL_PDF_BROWSER=0` 构建（如 `INSTALL_PDF_BROWSER=0 docker compose ... build api`），此时 PDF 导出明确返回 503 `PDF_RENDERER_UNAVAILABLE`，Markdown/CSV/HTML 仍可用。
 - 或一键：`bash scripts/dev-up.sh`（使用 `.venv`、SQLite 默认 `./data/fsr.sqlite3`，同时启动 API 与 Web；`FSR_API_BASE_URL` 默认指向本地 API）。
 - 本地 `.env` 可选（仓库根或进程环境）；不设时使用后端默认值（SQLite、`offline-rules`、无外网、无外部渠道）。
 - 校验：`bash scripts/verify.sh`（后端 pytest、前端 typecheck/build、worker 语法、shell 语法、Compose 配置）。
@@ -184,10 +185,10 @@ npm --prefix apps/web run dev                                    # http://127.0.
 
 ## 12. 已知未在本地验证 / 待联调项
 
-- 实际 `docker compose build` / 整套 `up`、PostgreSQL 迁移与 pgvector 镜像拉取、Redis/Celery worker/beat 真实链路。
-- Nginx 容器内配置加载与 TLS（`infra/nginx-tls.conf.example` 未实际加载测试）。
+- 生产环境 TLS 配置（`infra/nginx-tls.conf.example` 未实际加载测试）；本地隔离栈已验证 Nginx 挂载配置与 HTTP 路由、PostgreSQL 16/pgvector 迁移与种子、Redis/Celery worker/beat 及真实任务消费。
+- API 镜像内置 Chromium 的构建（本机默认安装因 Playwright CDN 网络不可达未完成；已改用 `INSTALL_PDF_BROWSER=0` 完成镜像与栈验证，PDF 渲染依赖与主机 Chromium 已验证）。
 - OIDC 真实 IdP 联调、LDAP/企业目录同步、真实通知渠道凭据与断网回执演练、真实公网来源采集（受白名单与授权约束）。
 - 真实模型网关已用当前环境凭据完成本地连通与问答实测；生产提供方的预算计费口径与 AC-53 模型评测切换仍需验证。
 - 代理头信任范围：当前 `uvicorn --proxy-headers` 信任所有来源（仅因 API 端口不对外暴露）；若改变网络拓扑需通过 `FSR_FORWARDED_ALLOW_IPS` 限制为实际反向代理地址。生产 HTTPS 下会话 Cookie 按策略带 `Secure`，仍须确认网关传递 `X-Forwarded-Proto`。
-- 容量指标（50 并发、50 万资讯）、备份自动化与实测 RPO/RTO、故障演练（AC-54～57）。
+- 容量指标（50 并发、50 万资讯）、备份自动化与实测 RPO/RTO、队列故障恢复与可访问性回归（AC-55～57）。
 - 详见 [`docs/acceptance-status.md`](acceptance-status.md)。

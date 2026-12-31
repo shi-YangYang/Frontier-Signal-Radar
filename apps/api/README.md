@@ -41,7 +41,7 @@ FSR_DEMO_DATA=1 .venv/bin/uvicorn app.main:app --app-dir apps/api --port 8000 --
 - `FSR_DIRECTORY_ENABLED`：未配置时 `/directory/sync` 返回 503，配置后返回 501 接口占位。
 - `FSR_MODEL_PROVIDER/FSR_MODEL_BASE_URL/FSR_MODEL_NAME/FSR_MODEL_ENABLED/FSR_MODEL_API_KEY_REF`：真实 OpenAI 兼容网关（支持 `opencode-go` 与 `openai-compatible`）；凭据用 `env:NAME`/`dsh:NAME`（本地）/`file:/path` 引用，禁止明文；未启用、失败或引文/数字校验失败时明确降级 `offline-rules` 并标 `degraded`。`scripts/check_model.py --live` 可验证连通性，详见 `docs/model-integration.md`。消息源目录与实测见 `docs/source-research.md`。
 - `FSR_EXTERNAL_DELIVERY_ENABLED`、`FSR_ALLOWED_OUTBOUND_HOSTS`、`FSR_STORAGE_DIR`：外部渠道支持飞书/企业微信/钉钉（加签）/Bark/通用 Webhook/SMTP 邮件，需渠道审批+启用、环境变量与运行时策略同时开启、目标在白名单内，配置地址与密钥使用 `env:`/`dsh:`/`file:` 引用。未配置时明确失败并写回执，不伪造发送成功；`unknown` 状态不会自动重试。
-- PDF 导出：`POST /exports` 支持 `markdown/csv/html/pdf`；PDF 由 Playwright Chromium 渲染，本地需先执行 `.venv/bin/python -m playwright install chromium`（API Docker 镜像已安装）。
+- PDF 导出：`POST /exports` 支持 `markdown/csv/html/pdf`；PDF 由 Playwright Chromium 渲染，本地需先执行 `.venv/bin/python -m playwright install chromium`。API Docker 镜像默认安装 Chromium，网络受限时可用构建参数 `INSTALL_PDF_BROWSER=0` 跳过（PDF 接口返回 503 `PDF_RENDERER_UNAVAILABLE`，其他导出格式不受影响）。
 
 审计日志不会写入密码、会话令牌、CSV 内容、报告正文或完整 Webhook；`GET /audit` 读取时再次脱敏。
 
@@ -56,7 +56,7 @@ rm -f /tmp/fsr-migration.sqlite3
 FSR_DATABASE_URL=sqlite:////tmp/fsr-migration.sqlite3 .venv/bin/alembic -c apps/api/alembic.ini upgrade head
 ```
 
-集成测试（`tests/api/`）使用每个用例独立的临时 SQLite 与 `TestClient`，不访问外网；覆盖登录/CSRF、OIDC 授权码 + PKCE 与 JWKS 校验、跨团队与管理员的受限内容隔离、停用用户、来源试取/补采与目录导入、证据许可、趋势口径、问答引用与拒答、模型化事件分析与影响生成（含降级/预算/注入防护）、规则预演/去重/静默摘要、规则可用渠道列表（审批/启用/可读性过滤）、外部渠道审批与真实适配器/worker 投递流、外部失败投递重新入队重试、任务乐观锁、报告模板/计划/审阅/导出（HTML/PDF）、审计脱敏、运维投递与指标接口、备份演练与空库迁移等关键路径。当前共 173 个用例（20 个测试模块）。
+集成测试（`tests/api/`）使用每个用例独立的临时 SQLite 与 `TestClient`，不访问外网；覆盖登录/CSRF、OIDC 授权码 + PKCE 与 JWKS 校验、跨团队与管理员的受限内容隔离、停用用户、来源试取/补采与目录导入、证据许可、趋势口径、问答引用与拒答、模型化事件分析与影响生成（含降级/预算/注入防护）、规则预演/去重/静默摘要、规则可用渠道列表（审批/启用/可读性过滤）、外部渠道审批与真实适配器/worker 投递流、外部失败投递重新入队重试、任务乐观锁、报告模板/计划/审阅/导出（HTML/PDF）、审计脱敏、运维投递与指标接口、备份演练与空库迁移等关键路径。当前共 175 个用例（21 个测试模块）。
 
 ## 响应与约定
 

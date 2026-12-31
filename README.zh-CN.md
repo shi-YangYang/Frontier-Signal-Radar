@@ -119,7 +119,7 @@ docker compose -f infra/docker-compose.yml --env-file infra/.env.example config 
 bash scripts/verify.sh        # 依次运行 API 测试、前端 typecheck/build、worker/shell 语法与 Compose 配置
 ```
 
-AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地验证已通过：API pytest（173 项，20 个测试模块）、前端 typecheck/build（含 `/portal`）、空库 Alembic 升级、真实 PDF 渲染与 `bash scripts/verify.sh`，以及基线独立的独立验收（`spec-001`，返工后 PASS）。真实 OpenAI 兼容模型网关已使用凭据引用完成实测（见[模型接入](docs/model-integration.md)），密钥不入仓库。本轮已落地并测试：模型化事件分析与影响生成、六类真实外部通知适配器与审批/投递流、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录、前端报告/问答/搜索/事件/运维板块增强。逐项生产验收仍如实记录在该文件：真实 IdP、真实渠道凭据与断网回执、含 PostgreSQL/Redis/Celery 的完整 Compose 栈、真实备份恢复演练与容量验证仍**需要环境联调**；AC-53（模型评测与切换流程）尚未完成。已核实的 69 个默认可接入订阅源/API（四类频道共 78 个来源）见[消息源调研](docs/source-research.md) 与 `packages/sources/catalog.json`；`scripts/live_crawl.py` 支持带浏览器请求头与域名限速的实时爬取。
+AC-01–AC-57 的逐项状态记录在 [docs/acceptance-status.md](docs/acceptance-status.md)。本地验证已通过：API pytest（175 项，21 个测试模块）、前端 typecheck/build（含 `/portal`）、空库 Alembic 升级、真实 PDF 渲染与 `bash scripts/verify.sh`，以及基线独立的独立验收（`spec-001`，返工后 PASS）。真实 OpenAI 兼容模型网关已使用凭据引用完成实测（见[模型接入](docs/model-integration.md)），密钥不入仓库。本轮已落地并测试：模型化事件分析与影响生成、六类真实外部通知适配器与审批/投递流、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录、前端报告/问答/搜索/事件/运维板块增强。**隔离 Compose 栈已在本机实际构建并启动通过**：PostgreSQL 16(pgvector) 迁移与种子、Redis/Celery worker 真实任务投递、Nginx/Web/API、渠道审批与规则选择 UI、来源目录与核心页面浏览器冒烟均成功（验证构建使用 `INSTALL_PDF_BROWSER=0`，Chromium 下载受本机网络限制，PDF 由本机 Chromium 单独验证）。逐项生产验收仍如实记录在该文件：真实 IdP、真实渠道凭据与断网回执、生产 TLS、镜像内置 Chromium、真实备份恢复演练与容量验证仍**需要环境联调**；AC-53（模型评测与切换流程）尚未完成。已核实的 69 个默认可接入订阅源/API（四类频道共 78 个来源）见[消息源调研](docs/source-research.md) 与 `packages/sources/catalog.json`；`scripts/live_crawl.py` 支持带浏览器请求头与域名限速的实时爬取。
 
 ## 项目结构
 
