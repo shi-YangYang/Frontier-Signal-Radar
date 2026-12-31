@@ -93,7 +93,7 @@ Open <http://localhost:8080>. Frontend and API source directories are mounted re
 
 ## Capabilities
 
-- **Trusted sources**: all 135 sources are enabled by default and polled out of the box, organized by 11 source categories, four content channels and topic subcategories. A pre-ingest quality gate still rejects placeholder/too-short/malformed titles, promotional or press-release spam, clickbait punctuation, duplicate links and source-specific include/exclude terms. Catalog hosts are allowed for source fetching by default; custom sources still require the explicit outbound allowlist.
+- **Curated sources**: of 135 catalog sources, only **63 curated sources are enabled and polled by default**; the other 72 aggregators, broad feeds, job boards, press releases and browser-only pages require explicit admin opt-in. Sources are organized by 11 source categories, four content channels and topic subcategories. A pre-ingest quality gate rejects whole HTML documents, placeholder/too-short/malformed titles, promotional or press-release spam, clickbait punctuation, duplicate links and source-specific include/exclude terms. Catalog hosts are allowed for source fetching by default; custom sources still require the explicit outbound allowlist.
 - **Fewer steps, messages first**: signing in lands on “全部消息”, which directly shows messages aggregated from every source and refreshes automatically every 15 seconds. The sidebar is a collapsible two-level menu (聚合 / 我的 / 研究 / 协作 / 管理). The “消息轮询” page shows the current environment (development/production), active sources, poll history and latest messages, with an optional manual trigger.
 - **Events and evidence**: content fingerprints and revisions, license levels (`link_only`/`excerpt`/`licensed_full`), merge/split mappings, evidence stances, disputes and reproducible importance scoring.
 - **Research and analysis**: all-messages stream, event view, cited research Q&A, trend radar, topic/company/competitor monitoring and scope-limited impact analysis; insufficient evidence produces an explicit refusal or an unknown value.
@@ -104,7 +104,7 @@ Open <http://localhost:8080>. Frontend and API source directories are mounted re
 
 All settings are documented in [`infra/.env.example`](infra/.env.example) and read from `FSR_*` environment variables:
 
-- **Required or changed for production**: `FSR_ENV=production`, a strong random `FSR_SECRET_KEY`, a strong `POSTGRES_PASSWORD`, `FSR_DEMO_DATA=0`, `FSR_ALLOW_DEFAULT_ADMIN=0` and real CORS origins. Catalog source hosts are allowed for fetching by default; custom sources must be added to `FSR_ALLOWED_OUTBOUND_HOSTS`. Set `FSR_ALLOW_CATALOG_HOSTS=false` to disable the catalog host auto-allow. With `FSR_AUTO_IMPORT_CATALOG=true` (default), all catalog sources are imported into the default organization at startup.
+- **Required or changed for production**: `FSR_ENV=production`, a strong random `FSR_SECRET_KEY`, a strong `POSTGRES_PASSWORD`, `FSR_DEMO_DATA=0`, `FSR_ALLOW_DEFAULT_ADMIN=0` and real CORS origins. Catalog source hosts are allowed for fetching by default; custom sources must be added to `FSR_ALLOWED_OUTBOUND_HOSTS`. Set `FSR_ALLOW_CATALOG_HOSTS=false` to disable the catalog host auto-allow. With `FSR_AUTO_IMPORT_CATALOG=true` (default), curated default sources are imported into the default organization at startup; non-default sources need explicit admin opt-in.
 - **Optional integrations**: external models, notification channels, OIDC login and LDAP sync are off by default. Credentials use `env:`/`dsh:`/`file:` references and never belong in Git. Real enterprise IdPs, LDAP tenants and notification credentials require deployment-environment validation.
 - **Secrets**: never commit `infra/.env`, real credentials or webhook URLs; runtime logs and audit records keep counts and statuses only.
 
@@ -129,7 +129,7 @@ See the [Deployment guide](docs/deployment.md) for Nginx, TLS, migrations, admin
 make test      # equivalent to bash scripts/verify.sh
 ```
 
-Current local verification: API pytest **240 passed** across 28 test modules; Web typecheck/build, worker compilation, shell syntax and Compose config all pass. The isolated Compose stack was built and started; TLS, real PDF export, isolated `pg_dump` restore, 500k-post capacity and browser regression runs are recorded locally. See [Acceptance status](docs/acceptance-status.md) for per-criterion evidence and the remaining deployment-environment checks.
+Current local verification: API pytest **241 passed** across 28 test modules; Web typecheck/build, worker compilation, shell syntax and Compose config all pass. The isolated Compose stack was built and started; TLS, real PDF export, isolated `pg_dump` restore, 500k-post capacity and browser regression runs are recorded locally. See [Acceptance status](docs/acceptance-status.md) for per-criterion evidence and the remaining deployment-environment checks.
 
 ## Project structure
 

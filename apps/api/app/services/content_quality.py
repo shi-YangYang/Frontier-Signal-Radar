@@ -29,6 +29,8 @@ _CLICKBAIT_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     r"(震惊|疯传|你绝对想不到|不看后悔|速看)",
 ))
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_HTML_DOCUMENT = re.compile(r"(?is)<!doctype\b|<html\b|<head\b|<body\b|<\?xml\b")
+_HTML_TAG = re.compile(r"(?is)<[a-z!/][^>]*>")
 
 
 def source_taxonomy(source: Any) -> Dict[str, Any]:
@@ -56,6 +58,10 @@ def assess_item_quality(source: Any, item: Dict[str, Any]) -> Optional[str]:
     normalized_title = re.sub(r"\s+", " ", title).strip()
     if not normalized_title or normalized_title.casefold() in PLACEHOLDER_TITLES:
         return "missing_title"
+    if _HTML_DOCUMENT.search(normalized_title) or normalized_title.lstrip().startswith("<"):
+        return "html_markup"
+    if len(_HTML_TAG.findall(normalized_title)) >= 2 and len(normalized_title) >= 160:
+        return "html_markup"
     if len(normalized_title) < 6:
         return "title_too_short"
     if "\ufffd" in normalized_title or _CONTROL_CHARS.search(normalized_title):

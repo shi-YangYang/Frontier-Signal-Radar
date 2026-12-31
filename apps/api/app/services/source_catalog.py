@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session as DBSession
 
-from ..models import Scope, Source
+from ..models import Post, Scope, Source
 from .collect import canonical_url
 
 ALLOWED_PROVIDERS = {"rss", "json_api", "web_diff", "manual"}
@@ -81,10 +81,13 @@ def import_catalog(
     rights_override: Optional[str] = None,
     commit: bool = True,
 ) -> Dict[str, Any]:
-    """Idempotently import all catalog sources into a scope (no network, no fetching).
+    """Idempotently import the curated default sources into a scope (no network).
 
-    Every catalog source is enabled by default. ``include_web`` is kept for API
-    compatibility only; web_diff sources are no longer gated behind it.
+    Non-default catalog entries are opt-in: broad feeds/aggregators/jobs/press
+    releases need explicit source IDs, and web_diff pages additionally need
+    ``include_web`` (or explicit IDs). Re-importing a newer catalog pauses legacy
+    active opt-in sources that were never explicitly selected and archives their
+    previously ingested posts so noise disappears from the feed.
     """
     catalog = load_catalog()
     scope = db.get(Scope, scope_id)
@@ -93,7 +96,7 @@ def import_catalog(
     if rights_override is not None and rights_override not in ALLOWED_RIGHTS:
         raise ValueError("rights_override must be link_only, excerpt or licensed_full")
     wanted = set(source_ids or [])
-    imported = skipped = updated = reactivated = 0
+    imported = skipped = updated = paused_by_quality = archived_posts = 0
     imported_ids: List[str] = []
     hosts = set()
     for item in catalog["sources"]:
@@ -101,12 +104,19 @@ def import_catalog(
             continue
         if channels and item.get("channel") not in channels:
             continue
+        explicitly_selected = bool(wanted and item["id"] in wanted)
+        is_web_diff = item.get("provider") == "web_diff"
+        selected = explicitly_selected or (
+            (item.get("defaultEnabled", False) or (include_web and is_web_diff))
+            and (not is_web_diff or include_web)
+        )
         url = item["url"]
         normalized = canonical_url(url)
         host = url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
-        hosts.add(host)
-        for extra_host in item.get("extraAllowlistHosts") or []:
-            hosts.add(str(extra_host).lower())
+        if selected:
+            hosts.add(host)
+            for extra_host in item.get("extraAllowlistHosts") or []:
+                hosts.add(str(extra_host).lower())
         existing = db.scalar(
             select(Source).where(
                 Source.scope_id == scope_id,
@@ -127,17 +137,32 @@ def import_catalog(
                 "language": item.get("language"),
                 **({"contentFilter": item["contentFilter"]} if isinstance(item.get("contentFilter"), dict) else {}),
             }
-            # Older catalog upgrades auto-paused low-signal sources. All catalog
-            # sources are now enabled by default, so resume only those auto-pauses;
-            # manual pauses remain untouched.
-            if existing.state == "paused" and old_config.get("pausedByQualityPolicy"):
-                existing.state = "active"
+            opt_in = explicitly_selected or (include_web and is_web_diff)
+            if opt_in:
+                new_config["qualityOptIn"] = True
+            old_version = old_config.get("catalogVersion")
+            is_legacy_catalog = not isinstance(old_version, int) or old_version < int(catalog.get("version") or 0)
+            if (
+                is_legacy_catalog
+                and not item.get("defaultEnabled", False)
+                and not new_config.get("qualityOptIn")
+                and existing.state == "active"
+            ):
+                existing.state = "paused"
                 existing.last_error = None
-                new_config.pop("pausedByQualityPolicy", None)
-                reactivated += 1
+                new_config["pausedByQualityPolicy"] = catalog.get("version")
+                paused_by_quality += 1
+                archived = db.execute(
+                    update(Post)
+                    .where(Post.source_id == existing.id, Post.status == "active")
+                    .values(status="archived")
+                )
+                archived_posts += int(archived.rowcount or 0)
             if new_config != old_config:
                 existing.config = new_config
                 updated += 1
+            continue
+        if not selected:
             continue
         imported += 1
         imported_ids.append(item["id"])
@@ -161,6 +186,7 @@ def import_catalog(
                     "qualityTier": item.get("qualityTier"), "priority": item.get("priority"),
                     "language": item.get("language"),
                     **({"contentFilter": item["contentFilter"]} if isinstance(item.get("contentFilter"), dict) else {}),
+                    **({"qualityOptIn": True} if (explicitly_selected or (include_web and is_web_diff)) else {}),
                     **({"maxBytes": item["maxBytes"]} if item.get("maxBytes") else {}),
                     **({"headerProfile": item["headerProfile"]} if item.get("headerProfile") else {}),
                 },
@@ -181,8 +207,9 @@ def import_catalog(
         "imported": imported,
         "skipped": skipped,
         "updated": updated,
-        "reactivated": reactivated,
-        "pausedByQuality": 0,
+        "reactivated": 0,
+        "pausedByQuality": paused_by_quality,
+        "archivedPosts": archived_posts,
         "dryRun": dry_run,
         "includeWeb": include_web,
         "importedIds": imported_ids,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html as html_lib
 import ipaddress
 import re
 import socket
@@ -211,15 +212,22 @@ def parse_json_api(text: str) -> list[dict]:
 
 
 def parse_web_diff(old_text: str, new_text: str, url: str = "") -> list[dict]:
+    if re.search(r"(?is)<!doctype\b|<html\b|<body\b", new_text):
+        # Whole HTML documents are not meaningful line-level changes. The caller
+        # still stores the new snapshot, and no HTML boilerplate is ingested.
+        return []
     old_lines = [l.strip() for l in old_text.splitlines() if l.strip()]
     new_lines = [l.strip() for l in new_text.splitlines() if l.strip()]
     old_set = set(old_lines)
     changed = [l for l in new_lines if l not in old_set]
     if not changed:
         return []
+    title = clean_title_text(changed[0])
+    if len(title) < 6:
+        return []
     return [{
         "externalId": fingerprint("\n".join(changed))[:32],
-        "title": (changed[0])[:180] or "页面更新",
+        "title": title[:180],
         "url": url,
         "content": "\n".join(changed)[:2000],
         "publishedAt": datetime.now(timezone.utc),
@@ -227,8 +235,19 @@ def parse_web_diff(old_text: str, new_text: str, url: str = "") -> list[dict]:
     }]
 
 
+def clean_title_text(value: Any) -> str:
+    """Decode HTML entities, strip inline markup, and reject full HTML documents."""
+    text = html_lib.unescape(str(value or ""))
+    if re.search(r"(?is)<!doctype\b|<html\b|<head\b|<body\b|<\?xml\b", text):
+        return ""
+    text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1>", " ", text)
+    text = re.sub(r"(?s)<!--.*?-->", " ", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def normalize_item(raw: dict, index: int = 0) -> dict:
-    title = str(raw.get("title") or "无标题").strip()
+    title = clean_title_text(raw.get("title")) or "无标题"
     url = str(raw.get("url") or "").strip()
     content = str(raw.get("content") or "").strip()
     external_id = str(raw.get("externalId") or url or f"{title}#{index}")

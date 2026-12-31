@@ -63,28 +63,40 @@ def test_parser_supports_rss1_and_atom_and_browser_headers():
     assert collect.build_request_headers("https://example.com", profile="rotate")["User-Agent"].startswith("Mozilla/5.0")
 
 
+def test_html_titles_are_cleaned_or_rejected_and_web_diff_documents_are_skipped():
+    assert collect.clean_title_text("The most compelling <cite>Science</cite> News stories") == "The most compelling Science News stories"
+    normalized = collect.normalize_item({
+        "title": "<!DOCTYPE html><html lang='en'><head><title>Page</title></head><body>menu</body></html>",
+        "url": "https://example.com/a",
+    })
+    assert normalized["title"] == "无标题"
+    assert collect.parse_web_diff("", "<!DOCTYPE html><html><body>navigation</body></html>", "https://example.com/a") == []
+    assert collect.parse_web_diff("", "ordinary text line without markup", "https://example.com/a")[0]["title"] == "ordinary text line without markup"
+
+
 def test_source_catalog_validation_and_idempotent_import(backend, session):
     data = source_catalog.load_catalog()
     total = len(data["sources"])
     default_count = sum(1 for item in data["sources"] if item.get("defaultEnabled"))
     optional_count = total - default_count
-    assert data["version"] == 4 and total == 135 and default_count == 135 and optional_count == 0
+    assert data["version"] == 5 and total == 135 and default_count == 63 and optional_count == 72
     tiers = {"primary", "curated", "specialist", "aggregator", "broad_feed", "jobs", "press_release"}
     assert all(item.get("qualityTier") in tiers for item in data["sources"])
-    assert all(item.get("defaultEnabled") is True for item in data["sources"])
+    for low_signal in ("aggregator", "broad_feed", "jobs", "press_release"):
+        assert not any(item.get("defaultEnabled") for item in data["sources"] if item["qualityTier"] == low_signal)
     by_id = {item["id"]: item for item in data["sources"]}
-    assert by_id["google-news-ai"]["defaultEnabled"] is True and by_id["google-news-ai"]["qualityTier"] == "aggregator"
-    assert by_id["pr-newswire"]["defaultEnabled"] is True and by_id["pr-newswire"]["qualityTier"] == "press_release"
-    assert by_id["remoteok"]["defaultEnabled"] is True and by_id["remoteok"]["qualityTier"] == "jobs"
-    assert by_id["arxiv-cs-ai"]["defaultEnabled"] is True and by_id["arxiv-cs-ai"]["qualityTier"] == "broad_feed"
+    assert by_id["google-news-ai"]["defaultEnabled"] is False and by_id["google-news-ai"]["qualityTier"] == "aggregator"
+    assert by_id["pr-newswire"]["defaultEnabled"] is False and by_id["pr-newswire"]["qualityTier"] == "press_release"
+    assert by_id["remoteok"]["defaultEnabled"] is False and by_id["remoteok"]["qualityTier"] == "jobs"
+    assert by_id["arxiv-cs-ai"]["defaultEnabled"] is False and by_id["arxiv-cs-ai"]["qualityTier"] == "broad_feed"
     assert by_id["openai-news"]["defaultEnabled"] is True and by_id["openai-news"]["qualityTier"] == "primary"
     assert by_id["hf-daily-papers"]["defaultEnabled"] is True and by_id["hf-daily-papers"]["qualityTier"] == "curated"
     assert by_id["tldr-ai"]["defaultEnabled"] is True and by_id["tldr-ai"]["category"] == "newsletter"
-    assert by_id["the-neuron"]["defaultEnabled"] is True and by_id["the-neuron"]["provider"] == "rss"
+    assert by_id["the-neuron"]["defaultEnabled"] is False and by_id["the-neuron"]["provider"] == "rss"
     assert by_id["esa-space"]["defaultEnabled"] is True and by_id["esa-space"]["subcategory"] == "space"
-    assert by_id["nature-medicine"]["defaultEnabled"] is True and by_id["nature-medicine"]["subcategory"] == "medicine"
+    assert by_id["nature-medicine"]["defaultEnabled"] is False and by_id["nature-medicine"]["subcategory"] == "medicine"
     assert by_id["sifted"]["defaultEnabled"] is True and by_id["sifted"]["subcategory"] == "venture"
-    assert by_id["semianalysis"]["defaultEnabled"] is True and by_id["semianalysis"]["maxBytes"] >= 4000000
+    assert by_id["semianalysis"]["defaultEnabled"] is False and by_id["semianalysis"]["maxBytes"] >= 4000000
     assert {"space", "physics", "materials", "medicine", "earth_climate"} <= set(data["channels"]["hardtech"]["subcategories"])
     assert {"safety", "analysis"} <= set(data["channels"]["ai_dev"]["subcategories"])
     assert "venture" in data["channels"]["product_business"]["subcategories"]
@@ -110,7 +122,7 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
     assert len(session.scalars(select(Source).where(Source.scope_id == "company")).all()) == baseline
 
     hardtech = source_catalog.import_catalog(session, scope_id="company", channels=["hardtech"], dry_run=True)
-    hardtech_count = sum(1 for item in data["sources"] if item["channel"] == "hardtech")
+    hardtech_count = sum(1 for item in data["sources"] if item.get("defaultEnabled") and item["channel"] == "hardtech")
     assert hardtech["imported"] == hardtech_count
 
     first = source_catalog.import_catalog(session, scope_id="company")
@@ -118,9 +130,17 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
     second = source_catalog.import_catalog(session, scope_id="company")
     assert second["imported"] == 0 and second["skipped"] == default_count
     web = source_catalog.import_catalog(session, scope_id="company", include_web=True)
-    assert web["imported"] == 0 and web["skipped"] == default_count and web["includeWeb"] is True
-    explicit = source_catalog.import_catalog(session, scope_id="company", source_ids=["google-news-ai", "does-not-exist"])
-    assert explicit["imported"] == 0 and explicit["skipped"] == 1
+    web_diff_count = sum(1 for item in data["sources"] if item["provider"] == "web_diff")
+    assert web_diff_count == 9
+    assert web["imported"] == web_diff_count and web["skipped"] == default_count
+    # includeWeb must NOT pull in broad feeds, aggregators, job boards or press releases.
+    explicit_non_web = [
+        item["id"] for item in data["sources"]
+        if not item.get("defaultEnabled") and item["provider"] != "web_diff"
+    ]
+    assert len(explicit_non_web) == optional_count - web_diff_count
+    explicit = source_catalog.import_catalog(session, scope_id="company", source_ids=explicit_non_web)
+    assert explicit["imported"] == len(explicit_non_web) and explicit["skipped"] == 0
     rows = session.scalars(select(Source).where(Source.scope_id == "company")).all()
     assert len(rows) == baseline + total
     catalog_rows = [row for row in rows if row.config.get("catalogId")]
@@ -133,47 +153,44 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
         pass
 
 
-def test_catalog_upgrade_reactivates_auto_paused_sources_but_keeps_manual_pause(backend, session):
+def test_catalog_upgrade_pauses_legacy_low_signal_sources_but_keeps_explicit_opt_in(backend, session):
     data = source_catalog.load_catalog()
     by_id = {item["id"]: item for item in data["sources"]}
-    for sid, auto_paused in (("google-news-ai", True), ("pr-newswire", False)):
+    for sid, opt_in in (("google-news-ai", False), ("pr-newswire", True)):
         item = by_id[sid]
-        config = {
-            "catalogId": sid, "catalogVersion": 3, "channel": item["channel"],
-            "subcategory": item["subcategory"], "qualityTier": item["qualityTier"],
-        }
-        if auto_paused:
-            config["pausedByQualityPolicy"] = 3
         session.add(Source(
             id=f"legacy-{sid}", name=item["name"], provider=item["provider"], url=item["url"],
             normalized_key=source_catalog.canonical_url(item["url"]), scope_id="team-product",
-            rights=item["rights"], state="paused", config=config,
-            cursor={}, classification="internal",
+            rights=item["rights"], state="active", config={
+                "catalogId": sid, "catalogVersion": 1, "channel": item["channel"],
+                "subcategory": item["subcategory"], "qualityTier": item["qualityTier"],
+                **({"qualityOptIn": True} if opt_in else {}),
+            }, cursor={}, classification="internal",
         ))
     session.commit()
     result = source_catalog.import_catalog(session, scope_id="team-product")
-    assert result["pausedByQuality"] == 0
-    assert result["reactivated"] == 1
-    assert result["imported"] == len(data["sources"]) - 2
+    assert result["pausedByQuality"] == 1
     session.expire_all()
     legacy_news = session.get(Source, "legacy-google-news-ai")
     legacy_pr = session.get(Source, "legacy-pr-newswire")
-    assert legacy_news.state == "active"
+    assert legacy_news.state == "paused"
     assert legacy_news.config["catalogVersion"] == data["version"]
     assert legacy_news.config["qualityTier"] == "aggregator"
-    assert "pausedByQualityPolicy" not in legacy_news.config
-    assert legacy_pr.state == "paused"
-    assert legacy_pr.config["catalogVersion"] == data["version"]
-    # A default import now enables every catalog source.
+    assert legacy_news.config["pausedByQualityPolicy"] == data["version"]
+    assert legacy_pr.state == "active" and legacy_pr.config.get("qualityOptIn") is True
+    # None of the other opt-in-only sources were silently imported by a default import.
     team_catalog = [s for s in session.scalars(select(Source).where(Source.scope_id == "team-product")).all() if s.config.get("catalogId")]
-    assert {s.config["catalogId"] for s in team_catalog} == {item["id"] for item in data["sources"]}
+    assert {s.config["catalogId"] for s in team_catalog} == {
+        "google-news-ai", "pr-newswire",
+        *{item["id"] for item in data["sources"] if item["defaultEnabled"]},
+    }
 
 
 def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     catalog = admin.get("/api/v1/sources/catalog")
     assert catalog.status_code == 200, catalog.text
     payload = catalog.json()["data"]
-    assert payload["catalogTotal"] == 135 and payload["defaultTotal"] == 135
+    assert payload["catalogTotal"] == 135 and payload["defaultTotal"] == 63
     assert len(payload["channels"]) == 4
     assert {c["key"] for c in payload["channels"]} == {"ai_dev", "hardtech", "product_business", "industry"}
     assert payload["channels"][0]["count"] >= payload["channels"][0]["defaultCount"]
@@ -184,8 +201,11 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     assert hard_payload["total"] == 43
     assert all(item["channel"] == "hardtech" for item in hard_payload["items"])
     hard_default = next(c["defaultCount"] for c in payload["channels"] if c["key"] == "hardtech")
-    assert hard_default == 43
-    assert all(item["defaultEnabled"] is True for item in hard_payload["items"])
+    assert hard_default == 22
+    assert all(
+        item["qualityTier"] not in ("aggregator", "broad_feed", "jobs", "press_release")
+        for item in hard_payload["items"] if item["defaultEnabled"]
+    )
     searched = admin.get("/api/v1/sources/catalog?q=Nature")
     assert any(item["id"] == "nature" for item in searched.json()["data"]["items"])
     invalid_channel = admin.get("/api/v1/sources/catalog?channel=unknown")
@@ -214,7 +234,7 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     assert again.status_code == 201
     assert again.json()["data"]["imported"] == 0 and again.json()["data"]["skipped"] == hard_default
 
-    # Explicit source import works without includeWeb; non-existent source IDs are ignored safely.
+    # Explicit optional source import works without includeWeb; non-existent scope/id is ignored safely.
     single = admin.post(
         "/api/v1/sources/catalog/import",
         json={"scopeId": "company", "ids": ["openai-pricing", "does-not-exist"]},

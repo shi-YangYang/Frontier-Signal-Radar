@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Download, Library, Search } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle, toast } from "@/components/ui/beui";
+import { Card, CardContent, CardHeader, CardTitle, Switch, toast } from "@/components/ui/beui";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, InlineAlert, LoadingState, StatusBadge } from "@/components/ui/feedback";
 import { FieldSelect, Input } from "@/components/ui/form";
@@ -35,6 +35,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
   const [channel, setChannel] = useState("all");
   const [keyword, setKeyword] = useState("");
   const [scope, setScope] = useState(defaultScope);
+  const [includeWeb, setIncludeWeb] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ReturnType<typeof toRecord> | null>(null);
@@ -45,11 +46,11 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
 
   const channelOptions = useMemo(
     () => [
-      { value: "all", label: `全部频道（${optionalNumber(root.catalogTotal) ?? items.length}）` },
+      { value: "all", label: `全部频道（${optionalNumber(root.defaultTotal) ?? 0}/${optionalNumber(root.catalogTotal) ?? items.length}）` },
       ...channels.map((entry) => {
         const key = toText(entry.key ?? entry.id);
         const label = toText(entry.label ?? key);
-        return { value: key, label: `${label}（${toNumber(entry.count)}）` };
+        return { value: key, label: `${label}（${toNumber(entry.defaultCount)}/${toNumber(entry.count)}）` };
       }),
     ],
     [channels, root, items.length],
@@ -73,6 +74,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
       const response = await post<unknown>("/sources/catalog/import", {
         scopeId: scope,
         ...(channel !== "all" && !payload.ids ? { channel } : {}),
+        includeWeb: Boolean(payload.includeWeb),
         ...(payload.ids ? { ids: payload.ids } : {}),
       });
       setResult(toRecord(response.data));
@@ -86,6 +88,8 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
     }
   };
 
+  const allowlistHosts = result ? (Array.isArray(result.allowlistHosts) ? result.allowlistHosts.map((entry) => toText(entry)) : []) : [];
+
   return (
     <Card size="compact" className="gap-4">
       <CardHeader className="px-4 sm:px-5">
@@ -96,7 +100,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
               来源目录
             </CardTitle>
           </div>
-          <span className="chip num">{optionalNumber(root.catalogTotal) ?? items.length} 个来源 · 全部默认开启</span>
+          <span className="chip num">{optionalNumber(root.catalogTotal) ?? items.length} 个来源 · {optionalNumber(root.defaultTotal) ?? 0} 个默认精选</span>
         </div>
       </CardHeader>
       <CardContent className="space-y-3 px-4 sm:px-5">
@@ -104,7 +108,12 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
         {result ? (
           <InlineAlert variant="success" title="来源目录已导入">
             新增 {toNumber(result.imported)} 个，跳过 {toNumber(result.skipped)} 个已存在来源。
-            {toNumber(result.reactivated) > 0 ? ` 已恢复 ${toNumber(result.reactivated)} 个旧来源。` : ""}
+            {toNumber(result.pausedByQuality) > 0 ? ` 已暂停 ${toNumber(result.pausedByQuality)} 个旧来源。` : ""}
+            {allowlistHosts.length > 0 ? (
+              <span className="mt-1 block break-all font-mono text-[11px] leading-5">
+                出站白名单参考：FSR_ALLOWED_OUTBOUND_HOSTS={allowlistHosts.join(",")}
+              </span>
+            ) : null}
           </InlineAlert>
         ) : null}
 
@@ -115,10 +124,11 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
             <Input value={keyword} onChange={setKeyword} placeholder="名称、地址、子类或关键词" leftIcon={<Search aria-hidden="true" />} />
           </div>
           <FieldSelect label="导入到范围" value={scope} onValueChange={setScope} options={scopeOptions.length ? scopeOptions : [{ value: scope, label: scope }]} disabled={busyId !== null} />
-          <div className="flex flex-col justify-end pb-0.5">
+          <div className="flex flex-col justify-end gap-2 pb-0.5">
+            <Switch checked={includeWeb} onCheckedChange={setIncludeWeb} label="包含需授权/页面差异来源" />
             <Button
               size="sm"
-              onClick={() => void runImport({}, "batch")}
+              onClick={() => void runImport({ includeWeb }, "batch")}
               disabled={busyId !== null}
             >
               <Download className="size-3.5" aria-hidden="true" />
@@ -147,7 +157,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="text-sm font-semibold text-foreground">{toText(item.name, id)}</p>
-                      <StatusBadge tone="success" label="默认开启" showIcon={false} />
+                      <StatusBadge tone={isDefault ? "success" : "warning"} label={isDefault ? "默认精选" : "需显式启用"} showIcon={false} />
                       {qualityTier ? <span className="chip">{QUALITY_TIER_LABELS[qualityTier] ?? qualityTier}</span> : null}
                       {sourceCategory ? <span className="chip">{sourceCategoryLabel(sourceCategory)}</span> : null}
                       <span className="chip">{channelLabel}</span>
@@ -164,7 +174,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
                     size="sm"
                     className="shrink-0"
                     disabled={busyId !== null || !isRecord(item)}
-                    onClick={() => void runImport({ ids: [id] }, id)}
+                    onClick={() => void runImport({ ids: [id], includeWeb: !isDefault }, id)}
                   >
                     <Download className="size-3.5" aria-hidden="true" />
                     {busy ? "导入中…" : "导入"}

@@ -31,6 +31,8 @@ def test_quality_gate_rejects_obvious_noise_and_honours_source_filters():
     assert content_quality.assess_item_quality(source, _item("4", "Best deals on AI tools today", "https://quality.example/4")) == "promotional_spam"
     assert content_quality.assess_item_quality(source, _item("5", "AI breakthrough!!!!", "https://quality.example/5")) == "clickbait"
     assert content_quality.assess_item_quality(source, _item("6", "AI \ufffd 芯片研究", "https://quality.example/6")) == "encoding_corrupted"
+    assert content_quality.assess_item_quality(source, _item("html-1", "<!DOCTYPE html>", "https://quality.example/html-1")) == "html_markup"
+    assert content_quality.assess_item_quality(source, _item("html-2", "<html lang='en'><head><title>Page</title></head>", "https://quality.example/html-2")) == "html_markup"
 
     filtered = _source(
         "quality-filter", channel="ai_dev",

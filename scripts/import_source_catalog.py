@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""将 packages/sources/catalog.json 导入指定范围的来源表（默认全部开启；幂等，不抓取网络）。
+"""将 packages/sources/catalog.json 导入指定范围的来源表（幂等，不抓取网络）。
 
 示例：
     .venv/bin/python scripts/import_source_catalog.py --scope-id company --dry-run
     .venv/bin/python scripts/import_source_catalog.py --scope-id company
-    .venv/bin/python scripts/import_source_catalog.py --scope-id company --ids anthropic-news
+    .venv/bin/python scripts/import_source_catalog.py --scope-id company --include-web --ids anthropic-news
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from app.services.source_catalog import import_catalog, load_catalog  # noqa: E4
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="导入 FSR 消息源目录（全部来源默认开启，不触发抓取）")
+    parser = argparse.ArgumentParser(description="导入 FSR 精选消息源目录（不触发抓取）")
     parser.add_argument("--scope-id", help="目标范围 ID（例如 company 或 team-product）")
-    parser.add_argument("--include-web", action="store_true", help="兼容保留；所有目录来源现已默认导入")
+    parser.add_argument("--include-web", action="store_true", help="同时导入需要条款确认的 web_diff 来源（默认不导入）")
     parser.add_argument("--ids", nargs="*", default=None, help="仅导入指定 catalog id")
     parser.add_argument("--channel", action="append", default=None, help="仅导入指定频道（ai_dev/hardtech/product_business/industry，可重复）")
     parser.add_argument("--dry-run", action="store_true", help="只报告将导入的数量，不写库")
@@ -38,7 +38,7 @@ def main() -> int:
     if args.list:
         data = load_catalog()
         for item in data["sources"]:
-            flag = "默认开启"
+            flag = "默认精选" if item.get("defaultEnabled") else "需显式启用"
             print(f"{item['id']:<30} {item.get('channel','-'):<16} {item.get('subcategory','-'):<14} {item.get('qualityTier','-'):<13} {flag} {item['provider']:<8} {item['rights']:<12} {item['url']}")
         return 0
     if not args.scope_id:
@@ -60,7 +60,8 @@ def main() -> int:
         db.close()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if result["imported"]:
-        print("\n目录内来源域名默认允许抓取；如需限制，可设置 FSR_ALLOW_CATALOG_HOSTS=false 并维护 FSR_ALLOWED_OUTBOUND_HOSTS。")
+        print("\n启用真实抓取前，请在部署环境设置 FSR_ALLOWED_OUTBOUND_HOSTS（仅列出获批域名），例如：")
+        print("FSR_ALLOWED_OUTBOUND_HOSTS=" + ",".join(result["allowlistHosts"]))
     return 0
 
 
