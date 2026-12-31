@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（175 项，21 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、启动 PostgreSQL 16(pgvector)+Redis+worker/beat+Web+API+Nginx 整套栈，完成迁移/种子、浏览器核心页面、渠道审批/规则选择、Celery 真实任务投递与 API 集成验证（详见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：Playwright Chromium 在内置镜像中的下载（本机受限网络下改用 `INSTALL_PDF_BROWSER=0` 构建，PDF 由本机 Chromium 单独验证）、生产 TLS、真实 IdP/渠道凭据、备份恢复与容量。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（177 项，21 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、启动 PostgreSQL 16(pgvector)+Redis+worker/beat+Web+API+Nginx 整套栈，完成迁移/种子、浏览器核心页面、渠道审批/规则选择、Celery 真实任务投递与 API 集成验证（详见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：Playwright Chromium 在内置镜像中的下载（本机受限网络下改用 `INSTALL_PDF_BROWSER=0` 构建，PDF 由本机 Chromium 单独验证）、生产 TLS、真实 IdP/渠道凭据、备份恢复与容量。
 
 ## 1. 前置条件
 
@@ -118,7 +118,7 @@ docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
 
 ## 8. 备份与恢复
 
-> 当前仓库只提供 `Backup` 记录/接口与 `run_restore_drill` 检查清单记录，**不自动执行 pg_dump/文件归档**；生产备份需由部署方定时任务执行，并定期做隔离恢复演练。
+> 当前仓库的 `POST /backups` 生成应用级逻辑备份清单（JSON：schema 版本、表计数等元数据，不含业务数据）并记录 SHA-256；`POST /restore-drills` 与 worker `run_restore_drill` 会以非破坏性方式校验该清单文件的存在、大小、SHA-256、JSON、schema 与 `backupId`，**不执行恢复或覆盖数据，也不自动执行 pg_dump/文件归档**；生产完整数据库备份需由部署方定时任务执行，并定期做隔离恢复演练。
 
 **备份（示例，在仓库根目录）**：
 
@@ -140,7 +140,7 @@ docker run --rm -v fsr_fsrdata:/data:ro -v "$PWD/backups":/backup alpine \
 3. 将文件归档解压回 `fsrdata` 卷（`docker run --rm -v fsr_fsrdata:/data -v "$PWD/backups":/backup alpine sh -c 'rm -rf /data/* && tar xzf /backup/fsr-files-*.tgz -C /data'`）。
 4. 启动 `api`（入口自动 `alembic upgrade head`）→ `worker/beat/web/nginx`；核对 `/health`、登录、关键页面。
 5. **安全核对**：恢复后按当前成员/角色重算可见性；撤销离职人员会话（`sessions.revoked_at` 或递增 `policy_version`）；确认停用账号、撤权对象与已删除内容不会复活；清理缓存/派生搜索块需重建时执行对应维护任务；禁用真实外发后再逐步恢复。
-6. 记录备份年龄、校验和、恢复耗时（RPO/RTO）与检查项到运维记录。可用 `docker compose exec worker python -c "from workers.jobs import run_restore_drill; print(run_restore_drill('<backup_id>'))"` 生成 `RestoreDrill` 检查记录（**仅记录元数据，不执行恢复**）。
+6. 记录备份年龄、校验和、恢复耗时（RPO/RTO）与检查项到运维记录。可用 `docker compose exec worker python -c "from workers.jobs import run_restore_drill; print(run_restore_drill('<backup_id>'))"` 生成 `RestoreDrill` 记录（校验应用级备份清单工件，**不执行恢复**）。
 
 ## 9. 健康检查
 

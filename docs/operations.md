@@ -47,12 +47,13 @@
 ## 4. 备份、恢复与月度演练
 
 - **备份**：按 `docs/deployment.md` 第 8 节执行数据库 `pg_dump -Fc` 与 `fsrdata` 卷归档，保存校验和、镜像版本/提交 SHA 与 `.env`（离线加密）；建议每日备份、异地/离线保留并定期校验可读性。
+- **应用级备份清单**：`POST /api/v1/backups` 生成的 JSON 仅含 schema 版本与表计数等元数据，不代替数据库备份；写入失败会返回 503 `BACKUP_WRITE_FAILED` 并记 `failed`，不伪造完成。`POST /api/v1/restore-drills` 与 worker `run_restore_drill` 会校验清单文件位于受管目录且存在、大小/SHA-256/JSON/schema/backupId 匹配，篡改或缺失时演练失败；只做非破坏性校验，不恢复或覆盖数据。
 - **恢复演练（每月）**：在隔离项目/主机上用最近备份恢复，逐项核对：
   1. 备份可解包、校验和匹配、`alembic current` 与代码迁移一致；
   2. 登录与权限：跨团队隔离、受限项目对非成员不可见、停用账号失效、管理员不可自动读受限正文；
   3. 关键数据量对账（事件/原文/报告/任务/规则/审计计数）与最近业务时间点；
   4. 发送侧保持关闭（`FSR_EXTERNAL_DELIVERY_ENABLED=false`），确认无外发；恢复后对仍有读权的原收件人更正仅人工触发；
-  5. 记录实测 RPO/RTO、耗时与问题；用 `run_restore_drill` 写入 `RestoreDrill` 检查记录（仅元数据检查，不覆盖数据）。
+  5. 记录实测 RPO/RTO、耗时与问题；用 `run_restore_drill` 写入 `RestoreDrill` 应用级清单工件校验记录（不执行恢复、不覆盖数据；真实 `pg_dump` 恢复仍需按本节手工验证）。
 - 恢复后必须：撤销旧会话、按当前成员重算权限、确认已删除/撤权内容不复活；不要直接覆盖生产做“演练”。
 
 ## 5. 模型预算与降级流程

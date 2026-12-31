@@ -17,7 +17,7 @@
 
 - **信息分类**：`ai_dev` 人工智能与开发工具、`hardtech` 硬科技与前沿科学、`product_business` 产品与商业、`industry` 我的行业（可编辑）。
 - **核心对象**：来源分组（Source Pack）负责组织来源；专题（Topic）组织研究问题与事件；订阅规则（Rule）决定何时通知谁；原始资讯（Post）/事件（Event）/影响分析（Impact）各自有版本与权限。三者不互相替代。
-- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 175 项 API 测试（21 个测试模块）已落地；真实模型问答/事件分析/影响生成、78 个来源目录与实时爬取脚本、六类外部通知适配器、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录均已实现；隔离 Compose 栈（PostgreSQL 16 + Redis/Celery + Nginx/Web/API）已实际构建启动并通过迁移、种子、真实任务投递与浏览器冒烟；真实 IdP、真实渠道凭据、LDAP/目录同步、生产 TLS、镜像内 Chromium、备份恢复、容量与 AC-53 模型评测仍需环境联调或尚未完成。
+- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 177 项 API 测试（21 个测试模块）已落地；真实模型问答/事件分析/影响生成、78 个来源目录与实时爬取脚本、六类外部通知适配器、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录均已实现；隔离 Compose 栈（PostgreSQL 16 + Redis/Celery + Nginx/Web/API）已实际构建启动并通过迁移、种子、真实任务投递与浏览器冒烟；真实 IdP、真实渠道凭据、LDAP/目录同步、生产 TLS、镜像内 Chromium、备份恢复、容量与 AC-53 模型评测仍需环境联调或尚未完成。
 
 ## 1. 产品定位与体验目标
 
@@ -463,7 +463,7 @@
 
 ## 10. 当前差距与优先级
 
-**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成、78 源目录/69 默认源与实时爬取、六类外部通知适配器与规则投递流、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE 登录、Prometheus/投递运维接口、175 项后端测试（21 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
+**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成、78 源目录/69 默认源与实时爬取、六类外部通知适配器与规则投递流、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE 登录、Prometheus/投递运维接口、177 项后端测试（21 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
 
 **待环境联调/后续迭代（按优先级）**：
 1. **P0 生产部署验证**：隔离 Compose 镜像构建/启动、PostgreSQL 16 + pgvector、Redis/Celery worker/beat 与浏览器冒烟已完成；仍需在生产环境验证 Nginx TLS、可访问 CDN 时镜像内置 Chromium 构建、真实备份/恢复 RPO/RTO 与容量压测。
