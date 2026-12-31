@@ -182,7 +182,6 @@ export default function AdminSourcesPage() {
         actions={
           <>
             <Link href="/watch" className={buttonClass("secondary", "sm", "h-9")}>来源分组管理</Link>
-            <Link href="/submit" className={buttonClass("secondary", "sm", "h-9")}>人工提交</Link>
             <Button variant="secondary" size="sm" className="h-9" onClick={() => setMode(mode === "preview" ? "none" : "preview")}><Eye className="size-3.5" aria-hidden="true" />试取预览</Button>
             <Button size="sm" className="h-9" onClick={() => setMode(mode === "create" ? "none" : "create")}><Plus className="size-3.5" aria-hidden="true" />添加来源</Button>
           </>

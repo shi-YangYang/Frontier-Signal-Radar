@@ -103,7 +103,7 @@ export default function PollingPage() {
     <PageStack>
       <PageHeader
         eyebrow="情报采集"
-        title="消息轮询"
+        title="来源状态"
         actions={
           <>
             <Button variant="secondary" size="sm" className="h-9" onClick={refresh} disabled={query.loading}>

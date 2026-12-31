@@ -18,7 +18,7 @@
 | Compose 配置 | `docker compose -f infra/docker-compose.yml --env-file infra/.env.example config` | 退出码 0，服务/变量/健康检查解析正常 |
 | Shell 脚本语法 | `bash -n scripts/verify.sh scripts/dev-up.sh scripts/stack.sh infra/docker-entrypoint-api.sh` | 通过 |
 | 文档链接 | README 中英文相对链接存在性检查脚本 | 通过（见交付报告） |
-| 后端 pytest | `.venv/bin/python -m pytest tests/api -q` | **241 passed in 60.23s**（28 个测试模块；较基线 80 项新增 161 项：模型增强 16、渠道适配 23、OIDC 42、报告/运维 6、外部规则流 6、种子/目录容器兼容 2、备份完整性 2、LDAP 27、模型评测 10、真实传输 18、搜索容量 1、本地模型故障 1、内容质量与频道分类 3、旧目录回收 1、消息轮询与目录默认策略 2、HTML 噪声过滤与目录精选 1；2 条 ldap3/pyasn1 弃用警告） |
+| 后端 pytest | `.venv/bin/python -m pytest tests/api -q` | **241 passed in 57.61s**（28 个测试模块；较基线 80 项新增 161 项：模型增强 16、渠道适配 23、OIDC 42、报告/运维 6、外部规则流 6、种子/目录容器兼容 2、备份完整性 2、LDAP 27、模型评测 10、真实传输 18、搜索容量 1、本地模型故障 1、内容质量与频道分类 3、旧目录回收 1、消息轮询与目录默认策略 2、HTML 噪声过滤与目录精选 1；2 条 ldap3/pyasn1 弃用警告） |
 | 并发幂等复跑 | `.venv/bin/python -m pytest tests/api/test_rework_idempotency_reports.py::test_concurrent_report_idempotency_creates_one_resource -q` 连续 5 次 | 5/5 通过（每次 1 passed，约 0.7s；5 并发同 key 同 body 只创建 1 份报告，无 500，同键异体 409） |
 | 前端 typecheck/build | `npm --prefix apps/web run typecheck` / `build` | 通过（本轮集成：typecheck 退出 0；build 退出 0，31 条路由构建成功，新增 `/portal`、报告模板/计划/导出面板、AI 分析建议卡、运维指标与投递面板） |
 | Alembic 空库升级与检查 | `FSR_DATABASE_URL=sqlite:////tmp/fsr_rework3_mig.sqlite3 .venv/bin/alembic -c apps/api/alembic.ini upgrade head` + `alembic check`；隔离 Compose 的 PostgreSQL 16 容器启动时执行 `alembic upgrade head` | 通过；SQLite 初始迁移 `0a943aa6c2ad` 到达 head 且 `alembic check` 无待生成迁移；PostgreSQL 16（pgvector 镜像）迁移成功并完成演示种子与管理员创建 |

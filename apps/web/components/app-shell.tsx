@@ -12,29 +12,15 @@ import {
 import {
   Activity,
   Bell,
-  Bookmark,
-  Building2,
   ChevronDown,
-  Compass,
-  Crosshair,
-  Eye,
-  FileText,
-  FolderKanban,
   LogOut,
   Menu,
   Radio,
   RefreshCw,
   Rss,
   Search,
-  Send,
   Settings2,
   ShieldCheck,
-  Sparkles,
-  SquareCheckBig,
-  TrendingUp,
-  UserRound,
-  Users,
-  Workflow,
   X,
 } from "lucide-react";
 import { BrandMark, BrandWordmark } from "@/components/brand-mark";
@@ -63,37 +49,8 @@ const NAV_GROUPS: NavGroup[] = [
     title: "聚合",
     items: [
       { href: "/feed", label: "全部消息", icon: Radio },
-      { href: "/polling", label: "轮询状态", icon: RefreshCw },
       { href: "/search", label: "搜索", icon: Search },
-      { href: "/submit", label: "提交线索", icon: Send },
-    ],
-  },
-  {
-    title: "我的",
-    items: [
-      { href: "/watch", label: "关注", icon: Eye },
-      { href: "/me#collections", label: "收藏", icon: Bookmark },
-      { href: "/me", label: "我的", icon: UserRound },
-    ],
-  },
-  {
-    title: "研究",
-    items: [
-      { href: "/trends", label: "趋势", icon: TrendingUp },
-      { href: "/competitors", label: "竞品", icon: Crosshair },
-      { href: "/entities", label: "实体", icon: Building2 },
-      { href: "/topics", label: "专题", icon: FolderKanban },
-      { href: "/ask", label: "问答", icon: Sparkles },
-    ],
-  },
-  {
-    title: "协作",
-    items: [
-      { href: "/team", label: "团队", icon: Users },
-      { href: "/tasks", label: "任务", icon: SquareCheckBig },
-      { href: "/reports", label: "报告", icon: FileText },
-      { href: "/inbox", label: "通知", icon: Bell },
-      { href: "/rules", label: "规则", icon: Workflow },
+      { href: "/polling", label: "来源状态", icon: RefreshCw },
     ],
   },
 ];
@@ -101,24 +58,16 @@ const NAV_GROUPS: NavGroup[] = [
 const ADMIN_GROUP: NavGroup = {
   title: "管理",
   items: [
-    { href: "/admin/review", label: "内容治理", icon: ShieldCheck },
     { href: "/admin/sources", label: "来源管理", icon: Rss },
-    { href: "/admin/settings", label: "系统设置", icon: Settings2 },
     { href: "/admin/ops", label: "运行中心", icon: Activity },
+    { href: "/admin/settings", label: "系统设置", icon: Settings2 },
   ],
 };
 
 const MOBILE_NAV = [
   { href: "/feed", label: "消息", icon: Radio, match: ["/feed", "/events"] },
-  { href: "/polling", label: "轮询", icon: RefreshCw, match: ["/polling"] },
   { href: "/search", label: "搜索", icon: Search, match: ["/search"] },
-  {
-    href: "/trends",
-    label: "研究",
-    icon: Compass,
-    match: ["/trends", "/competitors", "/entities", "/topics", "/ask"],
-  },
-  { href: "/me", label: "我的", icon: UserRound, match: ["/me", "/watch", "/submit"] },
+  { href: "/polling", label: "来源", icon: RefreshCw, match: ["/polling"] },
 ];
 
 function matchesPath(pathname: string, path: string) {
@@ -126,11 +75,7 @@ function matchesPath(pathname: string, path: string) {
 }
 
 function isNavActive(item: NavItem, pathname: string, hash: string): boolean {
-  const [path, anchor] = item.href.split("#");
-  if (path === "/me") {
-    if (anchor) return pathname === "/me" && hash === `#${anchor}`;
-    return pathname === "/me" && hash !== "#collections";
-  }
+  const [path] = item.href.split("#");
   if (path === "/feed") return pathname === "/feed" || matchesPath(pathname, "/events");
   return matchesPath(pathname, path);
 }
@@ -309,15 +254,6 @@ function AvatarMenu() {
             ) : null}
           </div>
           <div className="py-1">
-            <Link
-              href="/me"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted"
-            >
-              <UserRound className="size-4 text-muted-foreground" aria-hidden="true" />
-              个人中心
-            </Link>
             {canAdmin ? (
               <Link
                 href={isAdmin ? "/admin/review" : "/admin/ops"}
@@ -557,7 +493,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile bottom navigation (<768px) */}
       <nav
         aria-label="移动端导航"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border/80 bg-card/92 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-border/80 bg-card/92 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
       >
         {MOBILE_NAV.map((item) => {
           const Icon = item.icon;
