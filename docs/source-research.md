@@ -96,6 +96,7 @@
    .venv/bin/python scripts/import_source_catalog.py --scope-id company --include-web --ids anthropic-news
    ```
    导入后按脚本输出的域名设置 `FSR_ALLOWED_OUTBOUND_HOSTS`（逗号分隔，只列获批主机）；默认空值表示禁止外网采集。
+   - **旧库升级与显式启用**：`includeWeb` 只解锁 9 个 web_diff 页面来源，不会带入宽泛 RSS/聚合/招聘/通稿源；这些来源必须按 ID 显式导入。重复导入 v2 目录时，旧版（catalogVersion < 2）属于 aggregator/broad_feed/jobs/press_release、没有 `qualityOptIn` 且仍 active 的来源会被自动置为 `paused`，config 记录 `pausedByQualityPolicy=2`，返回结果与审计包含 `updated/pausedByQuality`；管理员显式导入（按 IDs 或 web_diff `includeWeb`）会写入 `qualityOptIn=true`。
 3. **适配器能力**：
    - `rss`：RSS 2.0、RSS 1.0/RDF（Nature 系列）、Atom（arXiv/GitHub/Product Hunt，修复了空 XML 元素布尔判断导致标题丢失的问题）；只允许白名单主机、最多 5 次白名单内重定向、禁内网/元数据地址、响应体上限默认 2MB（可按来源 `maxBytes` 配置，如 Arbeitnow 6MB）；瞬时网络错误 3 次尝试。
    - `json_api`：通用 `items` / `jobs` / `hits`（HN）/ `results` / `data` / 列表；已适配 HF Daily Papers 的 `paper` 包装、HN `objectID/created_at_i`、GitHub Search（`full_name/html_url/stars`）、Greenhouse/Ashby/Remotive 的 `jobs`、Arbeitnow 的 `data` 与整数时间戳；HTML 描述自动去标签。
