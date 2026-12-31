@@ -45,6 +45,21 @@ class Settings(BaseSettings):
     oidc_jwks_uri: Optional[str] = None
     oidc_userinfo_endpoint: Optional[str] = None
     directory_enabled: bool = False
+    ldap_server_url: Optional[str] = None
+    ldap_bind_dn: Optional[str] = None
+    ldap_bind_password_ref: Optional[str] = None
+    ldap_base_dn: Optional[str] = None
+    ldap_user_filter: str = "(objectClass=inetOrgPerson)"
+    ldap_email_attribute: str = "mail"
+    ldap_name_attribute: str = "displayName"
+    ldap_subject_attribute: str = "entryDN"
+    ldap_scope_mappings: str = "[]"
+    ldap_admin_group: Optional[str] = None
+    ldap_allowed_domains: str = ""
+    ldap_auto_provision: bool = True
+    ldap_disable_missing: bool = True
+    ldap_max_users: int = 5000
+    ldap_timeout_seconds: float = 5.0
     model_provider: Optional[str] = None
     model_base_url: Optional[str] = None
     model_api_key_ref: Optional[str] = None

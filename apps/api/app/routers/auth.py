@@ -27,17 +27,15 @@ from ..config import get_settings
 from ..db import get_db, utcnow
 from ..domain import has_scope_lead_role, notify_user, reviewers_for_scope
 from ..models import (
-    Delivery,
-    InboxItem,
-    Job,
     Membership,
     Scope,
-    Task,
-    TaskHistory,
     User,
 )
 from ..policy import can_action, is_active, scope_ancestors, user_memberships, visible_scope_ids
+from ..services import accounts as accounts_service
+from ..services import directory as directory_service
 from ..services import oidc as oidc_service
+from ..services.directory import DirectoryError
 from ..services.oidc import OIDCError
 from ..services.runtime_policy import session_cookie_secure
 from ..security import (
@@ -50,7 +48,6 @@ from ..security import (
     get_current_user,
     hash_password,
     require_global_role,
-    revoke_sessions,
     set_session_cookies,
     verify_password,
 )
@@ -125,6 +122,7 @@ def logout(request: Request, user: User = Depends(get_current_user), db: DBSessi
 def auth_providers(request: Request, db: DBSession = Depends(get_db)):
     settings = get_settings()
     oidc_configured = oidc_service.is_configured(settings)
+    directory_configured = directory_service.is_configured(settings, db=db)
     prefix = (settings.api_prefix or "/api/v1").rstrip("/")
     if not prefix.startswith("/"):
         prefix = "/" + prefix
@@ -141,10 +139,26 @@ def auth_providers(request: Request, db: DBSession = Depends(get_db)):
             "loginUrl": oidc_login_url,
             "startUrl": oidc_login_url,
         },
+        {
+            "id": "directory",
+            "label": "企业目录同步",
+            "enabled": directory_configured,
+            "type": "directory",
+            "status": (
+                "configured"
+                if directory_configured
+                else ("disabled" if not settings.directory_enabled else "not_configured")
+            ),
+            "syncUrl": f"{prefix}/directory/sync",
+        },
     ]
     return wrap({
             "local": bool(settings.auth_local_enabled),
             "oidc": oidc_configured,
+            "directory": {
+                "enabled": bool(settings.directory_enabled),
+                "configured": directory_configured,
+            },
             "oidcProvider": {
                 "enabled": oidc_configured,
                 "loginUrl": oidc_login_url,
@@ -547,84 +561,64 @@ def disable_user(
 ):
     data = body_dict(payload)
     target = found_or_404(db.get(User, user_id))
-    if target.status == "disabled":
-        return wrap({**_user_payload(db, target), "alreadyDisabled": True, "cancelledJobs": 0, "reassignedTasks": 0}, request)
-    if "admin" in (target.roles or []):
-        active_admins = [
-            u for u in db.scalars(select(User).where(User.status == "active")).all()
-            if "admin" in (u.roles or []) and u.id != target.id
-        ]
-        if not active_admins:
-            raise ApiError(409, "LAST_ADMIN", "不能停用最后一个有效管理员。")
-    now = utcnow()
     try:
-        target.status = "disabled"
-        target.policy_version = int(target.policy_version or 1) + 1
-        # Session revocation, job cancellation, task reassignment, delivery cancellation
-        # and the audit row must commit or roll back as one unit.
-        revoke_sessions(db, target.id)
-        cancelled_jobs = 0
-        stuck_jobs = db.scalars(select(Job).where(Job.status.in_(["queued", "running"]))).all()
-        payload_keys = {"userId", "assigneeId", "ownerId", "recipientUserId", "createdBy", "created_by"}
-        for job in stuck_jobs:
-            job_payload = job.payload if isinstance(job.payload, dict) else {}
-            references_user = job.created_by == target.id or any(job_payload.get(k) == target.id for k in payload_keys)
-            if references_user:
-                job.status = "cancelled"
-                job.error = "用户已停用，排队/运行中的任务已取消。"
-                job.lease_until = None
-                cancelled_jobs += 1
-        reassigned_tasks = 0
-        tasks = db.scalars(select(Task).where(Task.assignee_id == target.id, Task.status.in_(["open", "in_progress", "blocked"]))).all()
-        for task in tasks:
-            before = {"assigneeId": task.assignee_id, "status": task.status}
-            task.assignee_id = None
-            task.version = int(task.version or 1) + 1
-            db.add(TaskHistory(task_id=task.id, actor_id=admin.id, action="unassigned", before=before, after={"assigneeId": None, "status": task.status}, reason="用户停用，待办转交待分配"))
-            notify_user(
-                db,
-                task.creator_id,
-                kind="todo",
-                title=f"待办待转交：{task.title}",
-                body="原负责人账号已停用，任务已转为待分配，请重新指派。",
-                task_id=task.id,
-                event_id=task.event_id,
-                dedupe_key=f"task:{task.id}:unassigned:v{task.version}",
-                reason={"taskId": task.id, "reason": "assignee_disabled"},
-            )
-            reassigned_tasks += 1
-        cancelled_deliveries = 0
-        deliveries = db.scalars(
-            select(Delivery).where(
-                Delivery.recipient_user_id == target.id,
-                Delivery.state.in_(["pending", "scheduled", "retry_wait", "sending"]),
-            )
-        ).all()
-        for delivery in deliveries:
-            delivery.state = "cancelled"
-            delivery.last_error = "收件人已停用，待发消息已取消。"
-            cancelled_deliveries += 1
-        audit_event(
-            db, request, admin, "user.disable", "user", target.id, result="ok",
-            diff={"policyVersion": target.policy_version, "cancelledJobs": cancelled_jobs, "reassignedTasks": reassigned_tasks, "cancelledDeliveries": cancelled_deliveries},
+        outcome = accounts_service.disable_user_account(
+            db,
+            target,
+            admin,
+            request=request,
+            notify_fn=notify_user,
         )
         db.commit()
+    except accounts_service.LastAdminError:
+        db.rollback()
+        raise ApiError(409, "LAST_ADMIN", "不能停用最后一个有效管理员。")
     except Exception:
         db.rollback()
         raise
     payload_out = _user_payload(db, target)
     payload_out.update({
-        "alreadyDisabled": False,
-        "cancelledJobs": cancelled_jobs,
-        "reassignedTasks": reassigned_tasks,
-        "cancelledDeliveries": cancelled_deliveries,
+        "alreadyDisabled": outcome.already_disabled,
+        "cancelledJobs": outcome.cancelled_jobs,
+        "reassignedTasks": outcome.reassigned_tasks,
+        "cancelledDeliveries": outcome.cancelled_deliveries,
     })
     return wrap(payload_out, request)
 
 
 @router.post("/directory/sync")
-def directory_sync(request: Request, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+def directory_sync(
+    request: Request,
+    payload: dict = Body(default={}),
+    user: User = Depends(get_current_user),
+    db: DBSession = Depends(get_db),
+):
     settings = get_settings()
-    if not (settings.directory_enabled or settings.oidc_enabled):
+    if not settings.directory_enabled:
         raise ApiError(503, "DIRECTORY_NOT_CONFIGURED", "目录同步未配置。")
-    raise ApiError(501, "DIRECTORY_NOT_IMPLEMENTED", "目录同步接口已配置，但尚未接入真实目录服务。")
+    if "admin" not in (user.roles or []):
+        raise ApiError(403, "FORBIDDEN", "需要管理员权限。")
+    data = {} if payload is None else body_dict(payload)
+    dry_run = data.get("dryRun", False)
+    if not isinstance(dry_run, bool):
+        raise validation_error("dryRun", "dryRun 必须是布尔值。", "type_error")
+    disable_missing = data.get("disableMissing", settings.ldap_disable_missing)
+    if not isinstance(disable_missing, bool):
+        raise validation_error("disableMissing", "disableMissing 必须是布尔值。", "type_error")
+    try:
+        result = directory_service.sync_directory(
+            db,
+            user,
+            request,
+            dry_run=dry_run,
+            disable_missing=disable_missing,
+            settings=settings,
+        )
+    except DirectoryError as exc:
+        raise ApiError(
+            exc.status_code,
+            exc.code,
+            exc.message,
+            retryable=exc.retryable,
+        )
+    return wrap(result, request)
