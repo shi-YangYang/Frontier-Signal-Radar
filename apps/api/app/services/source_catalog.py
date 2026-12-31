@@ -12,6 +12,7 @@ from .collect import canonical_url
 
 ALLOWED_PROVIDERS = {"rss", "json_api", "web_diff", "manual"}
 ALLOWED_RIGHTS = {"link_only", "excerpt", "licensed_full"}
+ALLOWED_QUALITY_TIERS = {"primary", "curated", "specialist", "aggregator", "broad_feed", "jobs", "press_release"}
 
 
 def _package_sources_path(filename: str) -> Path:
@@ -60,6 +61,8 @@ def load_catalog() -> Dict[str, Any]:
             raise ValueError(f"unsupported provider for {item['id']}")
         if item.get("rights") not in ALLOWED_RIGHTS:
             raise ValueError(f"unsupported rights for {item['id']}")
+        if item.get("qualityTier") not in ALLOWED_QUALITY_TIERS:
+            raise ValueError(f"unsupported quality tier for {item['id']}")
         channels = data.get("channels") or {}
         if channels and item.get("channel") not in channels:
             raise ValueError(f"unsupported channel for {item['id']}")
@@ -133,6 +136,8 @@ def import_catalog(
                     "catalogId": item["id"], "catalogVersion": catalog.get("version"),
                     "verifiedAt": catalog.get("checkedAt"), "homepage": item.get("homepage"),
                     "channel": item.get("channel"), "subcategory": item.get("subcategory"),
+                    "qualityTier": item.get("qualityTier"), "priority": item.get("priority"),
+                    "language": item.get("language"),
                     **({"maxBytes": item["maxBytes"]} if item.get("maxBytes") else {}),
                     **({"headerProfile": item["headerProfile"]} if item.get("headerProfile") else {}),
                 },

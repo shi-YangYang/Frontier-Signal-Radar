@@ -68,7 +68,18 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
     total = len(data["sources"])
     default_count = sum(1 for item in data["sources"] if item.get("defaultEnabled"))
     optional_count = total - default_count
-    assert data["version"] == 1 and total == 78 and default_count == 69 and optional_count == 9
+    assert data["version"] == 2 and total == 78 and default_count == 36 and optional_count == 42
+    tiers = {"primary", "curated", "specialist", "aggregator", "broad_feed", "jobs", "press_release"}
+    assert all(item.get("qualityTier") in tiers for item in data["sources"])
+    for low_signal in ("aggregator", "broad_feed", "jobs", "press_release"):
+        assert not any(item.get("defaultEnabled") for item in data["sources"] if item["qualityTier"] == low_signal)
+    by_id = {item["id"]: item for item in data["sources"]}
+    assert by_id["google-news-ai"]["defaultEnabled"] is False and by_id["google-news-ai"]["qualityTier"] == "aggregator"
+    assert by_id["pr-newswire"]["defaultEnabled"] is False and by_id["pr-newswire"]["qualityTier"] == "press_release"
+    assert by_id["remoteok"]["defaultEnabled"] is False and by_id["remoteok"]["qualityTier"] == "jobs"
+    assert by_id["arxiv-cs-ai"]["defaultEnabled"] is False and by_id["arxiv-cs-ai"]["qualityTier"] == "broad_feed"
+    assert by_id["openai-news"]["defaultEnabled"] is True and by_id["openai-news"]["qualityTier"] == "primary"
+    assert by_id["hf-daily-papers"]["defaultEnabled"] is True and by_id["hf-daily-papers"]["qualityTier"] == "curated"
     assert len({item["id"] for item in data["sources"]}) == total
     assert all(item["provider"] in {"rss", "json_api", "web_diff", "manual"} for item in data["sources"])
     assert {item["channel"] for item in data["sources"]} == {"ai_dev", "hardtech", "product_business", "industry"}
@@ -108,7 +119,7 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     catalog = admin.get("/api/v1/sources/catalog")
     assert catalog.status_code == 200, catalog.text
     payload = catalog.json()["data"]
-    assert payload["catalogTotal"] == 78 and payload["defaultTotal"] == 69
+    assert payload["catalogTotal"] == 78 and payload["defaultTotal"] == 36
     assert len(payload["channels"]) == 4
     assert {c["key"] for c in payload["channels"]} == {"ai_dev", "hardtech", "product_business", "industry"}
     assert payload["channels"][0]["count"] >= payload["channels"][0]["defaultCount"]
@@ -118,6 +129,12 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     hard_payload = hardtech.json()["data"]
     assert hard_payload["total"] == 20
     assert all(item["channel"] == "hardtech" for item in hard_payload["items"])
+    hard_default = next(c["defaultCount"] for c in payload["channels"] if c["key"] == "hardtech")
+    assert hard_default == 13
+    assert all(
+        item["qualityTier"] not in ("aggregator", "broad_feed", "jobs", "press_release")
+        for item in hard_payload["items"] if item["defaultEnabled"]
+    )
     searched = admin.get("/api/v1/sources/catalog?q=Nature")
     assert any(item["id"] == "nature" for item in searched.json()["data"]["items"])
     invalid_channel = admin.get("/api/v1/sources/catalog?channel=unknown")
@@ -133,11 +150,11 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     first = admin.post("/api/v1/sources/catalog/import", json={"scopeId": "company", "channel": "hardtech"})
     assert first.status_code == 201, first.text
     first_data = first.json()["data"]
-    assert first_data["imported"] == 20 and first_data["skipped"] == 0
-    assert "export.arxiv.org" in first_data["allowlistHosts"]
+    assert first_data["imported"] == hard_default and first_data["skipped"] == 0
+    assert "spectrum.ieee.org" in first_data["allowlistHosts"]
     again = admin.post("/api/v1/sources/catalog/import", json={"scopeId": "company", "channel": "hardtech"})
     assert again.status_code == 201
-    assert again.json()["data"]["imported"] == 0 and again.json()["data"]["skipped"] == 20
+    assert again.json()["data"]["imported"] == 0 and again.json()["data"]["skipped"] == hard_default
 
     # Explicit optional source import works without includeWeb; non-existent scope/id is ignored safely.
     single = admin.post(

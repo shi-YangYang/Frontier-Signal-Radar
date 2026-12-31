@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "checkedAt": "2026-12-30",
+  "version": 2,
+  "checkedAt": "2026-12-31",
   "description": "Curated AI frontier source catalog. Verified endpoints were probed live on 2026-12-30; web_diff entries require operator permission/terms review and are disabled by default.",
   "sources": [
     {
@@ -19,7 +19,8 @@
       "verifiedStatus": 200,
       "notes": "官方新闻 RSS；标题、摘要与链接可用，正文按站点条款与许可使用。",
       "channel": "ai_dev",
-      "subcategory": "lab"
+      "subcategory": "lab",
+      "qualityTier": "primary"
     },
     {
       "id": "google-deepmind-blog",
@@ -37,7 +38,8 @@
       "verifiedStatus": 200,
       "notes": "DeepMind 官方博客 RSS。",
       "channel": "ai_dev",
-      "subcategory": "lab"
+      "subcategory": "lab",
+      "qualityTier": "primary"
     },
     {
       "id": "google-ai-blog",
@@ -55,7 +57,8 @@
       "verifiedStatus": 200,
       "notes": "Google AI 官方 RSS。",
       "channel": "ai_dev",
-      "subcategory": "lab"
+      "subcategory": "lab",
+      "qualityTier": "primary"
     },
     {
       "id": "nvidia-blog",
@@ -73,7 +76,8 @@
       "verifiedStatus": 200,
       "notes": "综合技术博客，建议配合关键词/实体规则过滤 AI 内容。",
       "channel": "ai_dev",
-      "subcategory": "hardware"
+      "subcategory": "hardware",
+      "qualityTier": "primary"
     },
     {
       "id": "huggingface-blog",
@@ -91,7 +95,8 @@
       "verifiedStatus": 200,
       "notes": "开源模型、数据集与工程实践。",
       "channel": "ai_dev",
-      "subcategory": "opensource"
+      "subcategory": "opensource",
+      "qualityTier": "primary"
     },
     {
       "id": "arxiv-cs-ai",
@@ -105,11 +110,12 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
       "notes": "Atom 元数据接口；arXiv 要求同一机器每 3 秒最多 1 次请求、单连接；元数据 CC0，全文仅个人/研究用途并优先链接原文。",
       "channel": "ai_dev",
-      "subcategory": "research"
+      "subcategory": "research",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "hf-daily-papers",
@@ -127,7 +133,8 @@
       "verifiedStatus": 200,
       "notes": "JSON API；解析器兼容 paper 包装字段并以 huggingface.co/papers/{id} 作为原文地址。",
       "channel": "ai_dev",
-      "subcategory": "research"
+      "subcategory": "research",
+      "qualityTier": "curated"
     },
     {
       "id": "github-vllm-releases",
@@ -145,7 +152,8 @@
       "verifiedStatus": 200,
       "notes": "GitHub Releases Atom 无 REST API 配额；按仓库监控版本发布。",
       "channel": "ai_dev",
-      "subcategory": "opensource"
+      "subcategory": "opensource",
+      "qualityTier": "primary"
     },
     {
       "id": "github-transformers-releases",
@@ -163,7 +171,8 @@
       "verifiedStatus": 200,
       "notes": "GitHub Releases Atom；可按需替换为其他关注仓库。",
       "channel": "ai_dev",
-      "subcategory": "opensource"
+      "subcategory": "opensource",
+      "qualityTier": "primary"
     },
     {
       "id": "hn-ai-stories",
@@ -177,11 +186,12 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
       "notes": "Algolia 只读 API；社区热度仅作发现线索，按 link_only 处理，需核实原始来源。",
       "channel": "ai_dev",
-      "subcategory": "community"
+      "subcategory": "community",
+      "qualityTier": "aggregator"
     },
     {
       "id": "techcrunch-ai",
@@ -199,7 +209,8 @@
       "verifiedStatus": 200,
       "notes": "科技媒体 AI 分类 RSS；区分原始公告与媒体报道。",
       "channel": "ai_dev",
-      "subcategory": "news"
+      "subcategory": "news",
+      "qualityTier": "specialist"
     },
     {
       "id": "the-verge-ai",
@@ -217,7 +228,8 @@
       "verifiedStatus": 200,
       "notes": "AI 分类 Atom/RSS。",
       "channel": "ai_dev",
-      "subcategory": "news"
+      "subcategory": "news",
+      "qualityTier": "specialist"
     },
     {
       "id": "mit-tech-review-ai",
@@ -235,7 +247,8 @@
       "verifiedStatus": 200,
       "notes": "深度分析与研究报道。",
       "channel": "ai_dev",
-      "subcategory": "research"
+      "subcategory": "research",
+      "qualityTier": "specialist"
     },
     {
       "id": "google-news-ai",
@@ -249,11 +262,12 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
       "notes": "聚合发现入口，只保留链接并回溯原发布者；遵守 Google News 条款，不作为唯一证据来源。",
       "channel": "ai_dev",
-      "subcategory": "news"
+      "subcategory": "news",
+      "qualityTier": "aggregator"
     },
     {
       "id": "qbitai",
@@ -271,7 +285,8 @@
       "verifiedStatus": 200,
       "notes": "中文 AI 科技媒体 RSS。",
       "channel": "ai_dev",
-      "subcategory": "news"
+      "subcategory": "news",
+      "qualityTier": "specialist"
     },
     {
       "id": "ithome",
@@ -285,11 +300,12 @@
       "language": "zh-CN",
       "region": "cn",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
       "notes": "综合科技 RSS，条目量大，建议用频道/关键词规则过滤。",
       "channel": "ai_dev",
-      "subcategory": "news"
+      "subcategory": "news",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "product-hunt",
@@ -303,11 +319,12 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
       "notes": "Atom feed；产品发现线索，需核实产品与发布方。",
       "channel": "product_business",
-      "subcategory": "product"
+      "subcategory": "product",
+      "qualityTier": "aggregator"
     },
     {
       "id": "anthropic-news",
@@ -325,7 +342,8 @@
       "verifiedStatus": 200,
       "notes": "无官方 RSS；仅在确认站点条款/robots 与获准出站后启用页面差异（diff），默认只保留链接。",
       "channel": "ai_dev",
-      "subcategory": "lab"
+      "subcategory": "lab",
+      "qualityTier": "primary"
     },
     {
       "id": "anthropic-engineering",
@@ -343,7 +361,8 @@
       "verifiedStatus": 200,
       "notes": "需许可/条款确认后启用页面差异。",
       "channel": "ai_dev",
-      "subcategory": "engineering"
+      "subcategory": "engineering",
+      "qualityTier": "primary"
     },
     {
       "id": "meta-ai-blog",
@@ -361,7 +380,8 @@
       "verifiedStatus": 200,
       "notes": "实测 ai.meta.com/blog/rss/ 返回 400，不使用该 RSS；需确认页面条款后启用页面差异。",
       "channel": "ai_dev",
-      "subcategory": "lab"
+      "subcategory": "lab",
+      "qualityTier": "primary"
     },
     {
       "id": "mistral-news",
@@ -379,7 +399,8 @@
       "verifiedStatus": 200,
       "notes": "需条款确认后启用页面差异。",
       "channel": "ai_dev",
-      "subcategory": "lab"
+      "subcategory": "lab",
+      "qualityTier": "primary"
     },
     {
       "id": "xai-news",
@@ -397,7 +418,8 @@
       "verifiedStatus": 200,
       "notes": "需条款确认后启用页面差异。",
       "channel": "ai_dev",
-      "subcategory": "lab"
+      "subcategory": "lab",
+      "qualityTier": "primary"
     },
     {
       "id": "jiqizhixin",
@@ -415,7 +437,8 @@
       "verifiedStatus": 200,
       "notes": "实测 /rss 返回 HTML 而非订阅源，不能当 RSS 使用；仅可在获授权的前提下使用页面差异或官方合作接口。",
       "channel": "ai_dev",
-      "subcategory": "news"
+      "subcategory": "news",
+      "qualityTier": "specialist"
     },
     {
       "id": "36kr",
@@ -433,7 +456,8 @@
       "verifiedStatus": 200,
       "notes": "实测 /feed 返回 HTML 而非 RSS；需官方接口/授权后再启用。",
       "channel": "product_business",
-      "subcategory": "business"
+      "subcategory": "business",
+      "qualityTier": "specialist"
     },
     {
       "id": "github-pytorch-releases",
@@ -449,9 +473,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "GitHub Releases Atom；无需 REST 配额。"
+      "notes": "GitHub Releases Atom；无需 REST 配额。",
+      "qualityTier": "primary"
     },
     {
       "id": "github-ollama-releases",
@@ -467,9 +492,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "GitHub Releases Atom。"
+      "notes": "GitHub Releases Atom。",
+      "qualityTier": "primary"
     },
     {
       "id": "github-langchain-releases",
@@ -485,9 +511,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "GitHub Releases Atom，开发框架版本。"
+      "notes": "GitHub Releases Atom，开发框架版本。",
+      "qualityTier": "primary"
     },
     {
       "id": "github-search-llm",
@@ -503,9 +530,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "GitHub Search API；未认证 60 次/小时、Search 约 10 次/分钟，需鉴权可提高额度。"
+      "notes": "GitHub Search API；未认证 60 次/小时、Search 约 10 次/分钟，需鉴权可提高额度。",
+      "qualityTier": "aggregator"
     },
     {
       "id": "github-search-agents",
@@ -521,9 +549,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "GitHub Search API；按更新时间发现 AI Agents 仓库；遵守 API 条款。"
+      "notes": "GitHub Search API；按更新时间发现 AI Agents 仓库；遵守 API 条款。",
+      "qualityTier": "aggregator"
     },
     {
       "id": "arxiv-cs-cl",
@@ -539,9 +568,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "自然语言处理；遵守 arXiv 每 3 秒 1 请求限制。"
+      "notes": "自然语言处理；遵守 arXiv 每 3 秒 1 请求限制。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "arxiv-cs-lg",
@@ -557,9 +587,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "机器学习；遵守 arXiv API 条款。"
+      "notes": "机器学习；遵守 arXiv API 条款。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "arxiv-cs-cv",
@@ -575,9 +606,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "计算机视觉；遵守 arXiv API 条款。"
+      "notes": "计算机视觉；遵守 arXiv API 条款。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "simonwillison",
@@ -595,7 +627,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "AI 开发工具与 LLM 实践；个人博客 Atom。"
+      "notes": "AI 开发工具与 LLM 实践；个人博客 Atom。",
+      "qualityTier": "specialist"
     },
     {
       "id": "latent-space",
@@ -613,7 +646,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "AI 工程实践订阅源。"
+      "notes": "AI 工程实践订阅源。",
+      "qualityTier": "specialist"
     },
     {
       "id": "import-ai",
@@ -631,7 +665,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "AI 研究周报 Substack RSS。"
+      "notes": "AI 研究周报 Substack RSS。",
+      "qualityTier": "specialist"
     },
     {
       "id": "interconnects",
@@ -649,7 +684,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "AI 研究与政策分析。"
+      "notes": "AI 研究与政策分析。",
+      "qualityTier": "specialist"
     },
     {
       "id": "openai-pricing",
@@ -667,7 +703,8 @@
       "priority": "high",
       "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "官方定价页，仅获准后启用页面差异；价格需按套餐/单位/地区判断可比性。"
+      "notes": "官方定价页，仅获准后启用页面差异；价格需按套餐/单位/地区判断可比性。",
+      "qualityTier": "primary"
     },
     {
       "id": "anthropic-pricing",
@@ -685,7 +722,8 @@
       "priority": "high",
       "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "官方定价页，仅获准后启用页面差异。"
+      "notes": "官方定价页，仅获准后启用页面差异。",
+      "qualityTier": "primary"
     },
     {
       "id": "ieee-robotics",
@@ -703,7 +741,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "IEEE Spectrum 机器人专题 RSS。"
+      "notes": "IEEE Spectrum 机器人专题 RSS。",
+      "qualityTier": "specialist"
     },
     {
       "id": "robot-report",
@@ -721,7 +760,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "机器人产业与融资/产品动态。"
+      "notes": "机器人产业与融资/产品动态。",
+      "qualityTier": "specialist"
     },
     {
       "id": "arxiv-cs-ro",
@@ -737,9 +777,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "机器人学论文；遵守 arXiv API 条款。"
+      "notes": "机器人学论文；遵守 arXiv API 条款。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "semiengineering",
@@ -757,7 +798,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "半导体工程与制造。"
+      "notes": "半导体工程与制造。",
+      "qualityTier": "specialist"
     },
     {
       "id": "eetimes",
@@ -775,7 +817,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "电子工程与芯片产业。"
+      "notes": "电子工程与芯片产业。",
+      "qualityTier": "specialist"
     },
     {
       "id": "tomshardware",
@@ -791,9 +834,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "硬件/芯片/算力新闻（条目较多，建议关键词过滤）。"
+      "notes": "硬件/芯片/算力新闻（条目较多，建议关键词过滤）。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "arxiv-cs-ar",
@@ -809,9 +853,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "计算机体系结构与硬件论文。"
+      "notes": "计算机体系结构与硬件论文。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "quantum-computing-report",
@@ -829,7 +874,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "量子计算产业与进展。"
+      "notes": "量子计算产业与进展。",
+      "qualityTier": "specialist"
     },
     {
       "id": "arxiv-quant-ph",
@@ -845,9 +891,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "量子物理/量子信息论文。"
+      "notes": "量子物理/量子信息论文。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "quanta",
@@ -865,7 +912,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "科学与数学深度报道。"
+      "notes": "科学与数学深度报道。",
+      "qualityTier": "specialist"
     },
     {
       "id": "phys-org",
@@ -881,9 +929,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "综合科学新闻（条目量较大，需关键词过滤）。"
+      "notes": "综合科学新闻（条目量较大，需关键词过滤）。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "nature",
@@ -901,7 +950,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "Nature 最新内容（RSS 1.0 RDF 已支持）。"
+      "notes": "Nature 最新内容（RSS 1.0 RDF 已支持）。",
+      "qualityTier": "specialist"
     },
     {
       "id": "nature-biotech",
@@ -922,7 +972,8 @@
       "notes": "生物技术研究（RSS 1.0 RDF 已支持）。",
       "extraAllowlistHosts": [
         "idp.nature.com"
-      ]
+      ],
+      "qualityTier": "specialist"
     },
     {
       "id": "cleantechnica",
@@ -938,9 +989,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "新能源与清洁技术。"
+      "notes": "新能源与清洁技术。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "electrek",
@@ -958,7 +1010,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "电动车与能源转型。"
+      "notes": "电动车与能源转型。",
+      "qualityTier": "specialist"
     },
     {
       "id": "nasa",
@@ -976,7 +1029,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "NASA 官方新闻。"
+      "notes": "NASA 官方新闻。",
+      "qualityTier": "primary"
     },
     {
       "id": "spacenews",
@@ -994,7 +1048,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "航天产业与发射。"
+      "notes": "航天产业与发射。",
+      "qualityTier": "specialist"
     },
     {
       "id": "arxiv-q-bio",
@@ -1010,9 +1065,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "定量生物学论文。"
+      "notes": "定量生物学论文。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "stat-biotech",
@@ -1030,7 +1086,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "生物医药产业与政策。"
+      "notes": "生物医药产业与政策。",
+      "qualityTier": "specialist"
     },
     {
       "id": "endpoints",
@@ -1048,7 +1105,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "生物医药商业新闻。"
+      "notes": "生物医药商业新闻。",
+      "qualityTier": "specialist"
     },
     {
       "id": "crunchbase-news",
@@ -1066,7 +1124,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "创业融资与并购新闻。"
+      "notes": "创业融资与并购新闻。",
+      "qualityTier": "specialist"
     },
     {
       "id": "eu-startups",
@@ -1084,7 +1143,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "欧洲创业融资。"
+      "notes": "欧洲创业融资。",
+      "qualityTier": "specialist"
     },
     {
       "id": "techcrunch-venture",
@@ -1102,7 +1162,8 @@
       "priority": "high",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "融资/并购/基金。"
+      "notes": "融资/并购/基金。",
+      "qualityTier": "specialist"
     },
     {
       "id": "geekwire",
@@ -1118,9 +1179,10 @@
       "language": "en",
       "region": "us",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "科技公司与商业动态。"
+      "notes": "科技公司与商业动态。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "the-decoder",
@@ -1138,7 +1200,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "AI 公司与产品商业新闻。"
+      "notes": "AI 公司与产品商业新闻。",
+      "qualityTier": "specialist"
     },
     {
       "id": "semafor",
@@ -1154,9 +1217,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "商业/科技/政策新闻。"
+      "notes": "商业/科技/政策新闻。",
+      "qualityTier": "broad_feed"
     },
     {
       "id": "pr-newswire",
@@ -1172,9 +1236,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "企业官方新闻稿（产品/合作/并购/融资公告原始来源）。"
+      "notes": "企业官方新闻稿（产品/合作/并购/融资公告原始来源）。",
+      "qualityTier": "press_release"
     },
     {
       "id": "remoteok",
@@ -1190,9 +1255,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "公开远程岗位 JSON API；遵守其 API 条款与署名/链接要求；仅作公开招聘信号。"
+      "notes": "公开远程岗位 JSON API；遵守其 API 条款与署名/链接要求；仅作公开招聘信号。",
+      "qualityTier": "jobs"
     },
     {
       "id": "remotive",
@@ -1208,9 +1274,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "公开远程岗位 API；使用前核对 Remotive 条款与归属要求。"
+      "notes": "公开远程岗位 API；使用前核对 Remotive 条款与归属要求。",
+      "qualityTier": "jobs"
     },
     {
       "id": "arbeitnow",
@@ -1226,10 +1293,11 @@
       "language": "en",
       "region": "eu",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
       "notes": "公开岗位板 API；仅聚合公开招聘信号，不抓取个人简历。",
-      "maxBytes": 6000000
+      "maxBytes": 6000000,
+      "qualityTier": "jobs"
     },
     {
       "id": "greenhouse-anthropic",
@@ -1245,9 +1313,10 @@
       "language": "en",
       "region": "global",
       "priority": "high",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "Greenhouse 公开招聘板 API；用于跟踪岗位变化，不涉及候选人数据。"
+      "notes": "Greenhouse 公开招聘板 API；用于跟踪岗位变化，不涉及候选人数据。",
+      "qualityTier": "jobs"
     },
     {
       "id": "industry-google-robotics",
@@ -1263,9 +1332,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。"
+      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。",
+      "qualityTier": "aggregator"
     },
     {
       "id": "industry-google-semiconductor",
@@ -1281,9 +1351,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。"
+      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。",
+      "qualityTier": "aggregator"
     },
     {
       "id": "industry-google-quantum",
@@ -1299,9 +1370,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。"
+      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。",
+      "qualityTier": "aggregator"
     },
     {
       "id": "industry-google-energy",
@@ -1317,9 +1389,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。"
+      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。",
+      "qualityTier": "aggregator"
     },
     {
       "id": "industry-google-aerospace",
@@ -1335,9 +1408,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。"
+      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。",
+      "qualityTier": "aggregator"
     },
     {
       "id": "industry-google-biotech",
@@ -1353,9 +1427,10 @@
       "language": "en",
       "region": "global",
       "priority": "medium",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "verifiedStatus": 200,
-      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。"
+      "notes": "行业模板查询源（link_only）；可复制并按“我的行业”关键词替换查询。",
+      "qualityTier": "aggregator"
     },
     {
       "id": "nsf-news",
@@ -1373,7 +1448,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "美国国家科学基金会新闻与资助动态。"
+      "notes": "美国国家科学基金会新闻与资助动态。",
+      "qualityTier": "primary"
     },
     {
       "id": "doe-news",
@@ -1391,7 +1467,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "美国能源部新闻。"
+      "notes": "美国能源部新闻。",
+      "qualityTier": "primary"
     },
     {
       "id": "eu-digital",
@@ -1409,7 +1486,8 @@
       "priority": "medium",
       "defaultEnabled": true,
       "verifiedStatus": 200,
-      "notes": "欧盟数字政策与监管动态。"
+      "notes": "欧盟数字政策与监管动态。",
+      "qualityTier": "primary"
     }
   ],
   "channels": {
@@ -1466,6 +1544,19 @@
         "policy",
         "custom"
       ]
+    }
+  },
+  "qualityPolicy": {
+    "reviewedAt": "2026-12-31",
+    "summary": "默认仅启用官方一手来源、精选论文源、垂直专业媒体与政策机构；聚合搜索、宽泛未筛选 feed、招聘板与通稿站需管理员显式启用。",
+    "tiers": {
+      "primary": "机构/项目官方公告、发布说明、定价页或官方政策来源",
+      "curated": "人工筛选的论文/研究合集",
+      "specialist": "聚焦 AI/硬科技/产品商业的垂直媒体、行业刊物或从业者分析",
+      "aggregator": "泛搜索/聚合/社区榜单，标题信号弱或链接噪声高，默认关闭",
+      "broad_feed": "高流量但主题宽泛或未筛选的全站/全类论文 feed，默认关闭",
+      "jobs": "招聘职位列表，不是情报事件，默认关闭",
+      "press_release": "企业通稿分发，营销噪声高，默认关闭"
     }
   }
 }
