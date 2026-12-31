@@ -34,7 +34,7 @@ docs/                  产品、站点、数据、服务、部署、运维、验
 
 ## 3. 数据流
 
-1. **采集**：来源（RSS/JSON API/页面差异/人工）→ `collect.fetch_text/parse_*/normalize_item` → `content_quality.assess_item_quality`（占位/过短/乱码标题、促销优惠券/通稿垃圾、点击诱饵、批次内重复、来源 include/exclude 过滤）→ `ingest_items` 同事务写入 `posts/post_revisions/evidence/search_chunks` 与 `PollRun`；通过项在 `Post.raw` 保存 `channel/subcategory/qualityTier/catalogId`，被拒项计入 `rejectedByQuality` 且不入库。目录默认只启用 36 个官方/精选/垂直来源，42 个低信号或需授权来源显式启用。首次接入只取最近 7 天 ≤100 条（historical），主轮询水位不推进，worker 以 `cursor.liveSince` 作为后续实时起点。
+1. **采集**：来源（RSS/JSON API/页面差异/人工）→ `collect.fetch_text/parse_*/normalize_item` → `content_quality.assess_item_quality`（占位/过短/乱码标题、促销优惠券/通稿垃圾、点击诱饵、批次内重复、来源 include/exclude 过滤）→ `ingest_items` 同事务写入 `posts/post_revisions/evidence/search_chunks` 与 `PollRun`；通过项在 `Post.raw` 保存 `channel/subcategory/qualityTier/catalogId`，被拒项计入 `rejectedByQuality` 且不入库。目录默认只启用 63 个官方/精选/垂直/研究/专业媒体来源，72 个低信号或需授权来源显式启用。首次接入只取最近 7 天 ≤100 条（historical），主轮询水位不推进，worker 以 `cursor.liveSince` 作为后续实时起点。
 2. **事件**：事件归并/纠错/评分接口（API 服务与测试）产生 `events/event_revisions/event_evidence/claims`；`analyze_event` 仅做离线抽取，写入待核修订与 `analysis_runs`，不覆盖人工结论。
 3. **读取**：今日/动态/搜索/趋势/问答/导出全部先应用 `policy.can_read` / `readable_condition`（范围 + 密级 + 角色 + 显式 ACL），无权限一率 404 语义。
 4. **规则**：`evaluate_rules` 以规则所有者可见、规则范围及上下级范围内的事件调用共享 `app.services.delivery.build_event_documents` + `evaluate_rule_for_events`（与 API 规则预演/立即评估同一实现）：白名单条件 → 去重 → 撤回/抑制 → 静默/每日限额（站内合并为 `scheduled` 的 `digest`；外部目标生成 `pending` 或 `scheduled` alert）→ 即时站内投递。收件人逐个 `can_read`，唯一键合并多规则命中原因；外部目标仅在渠道启用、已审批且外部投递总开关开启时入队，否则计入 `externalSkipped`，评估器自身不发网络请求。
