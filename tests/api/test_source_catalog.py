@@ -68,7 +68,7 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
     total = len(data["sources"])
     default_count = sum(1 for item in data["sources"] if item.get("defaultEnabled"))
     optional_count = total - default_count
-    assert data["version"] == 2 and total == 78 and default_count == 36 and optional_count == 42
+    assert data["version"] == 3 and total == 135 and default_count == 63 and optional_count == 72
     tiers = {"primary", "curated", "specialist", "aggregator", "broad_feed", "jobs", "press_release"}
     assert all(item.get("qualityTier") in tiers for item in data["sources"])
     for low_signal in ("aggregator", "broad_feed", "jobs", "press_release"):
@@ -80,6 +80,15 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
     assert by_id["arxiv-cs-ai"]["defaultEnabled"] is False and by_id["arxiv-cs-ai"]["qualityTier"] == "broad_feed"
     assert by_id["openai-news"]["defaultEnabled"] is True and by_id["openai-news"]["qualityTier"] == "primary"
     assert by_id["hf-daily-papers"]["defaultEnabled"] is True and by_id["hf-daily-papers"]["qualityTier"] == "curated"
+    assert by_id["tldr-ai"]["defaultEnabled"] is True and by_id["tldr-ai"]["category"] == "newsletter"
+    assert by_id["the-neuron"]["defaultEnabled"] is False and by_id["the-neuron"]["provider"] == "rss"
+    assert by_id["esa-space"]["defaultEnabled"] is True and by_id["esa-space"]["subcategory"] == "space"
+    assert by_id["nature-medicine"]["defaultEnabled"] is False and by_id["nature-medicine"]["subcategory"] == "medicine"
+    assert by_id["sifted"]["defaultEnabled"] is True and by_id["sifted"]["subcategory"] == "venture"
+    assert by_id["semianalysis"]["defaultEnabled"] is False and by_id["semianalysis"]["maxBytes"] >= 4000000
+    assert {"space", "physics", "materials", "medicine", "earth_climate"} <= set(data["channels"]["hardtech"]["subcategories"])
+    assert {"safety", "analysis"} <= set(data["channels"]["ai_dev"]["subcategories"])
+    assert "venture" in data["channels"]["product_business"]["subcategories"]
     assert len({item["id"] for item in data["sources"]}) == total
     assert all(item["provider"] in {"rss", "json_api", "web_diff", "manual"} for item in data["sources"])
     assert {item["channel"] for item in data["sources"]} == {"ai_dev", "hardtech", "product_business", "industry"}
@@ -162,7 +171,7 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     catalog = admin.get("/api/v1/sources/catalog")
     assert catalog.status_code == 200, catalog.text
     payload = catalog.json()["data"]
-    assert payload["catalogTotal"] == 78 and payload["defaultTotal"] == 36
+    assert payload["catalogTotal"] == 135 and payload["defaultTotal"] == 63
     assert len(payload["channels"]) == 4
     assert {c["key"] for c in payload["channels"]} == {"ai_dev", "hardtech", "product_business", "industry"}
     assert payload["channels"][0]["count"] >= payload["channels"][0]["defaultCount"]
@@ -170,10 +179,10 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     hardtech = admin.get("/api/v1/sources/catalog?channel=hardtech")
     assert hardtech.status_code == 200
     hard_payload = hardtech.json()["data"]
-    assert hard_payload["total"] == 20
+    assert hard_payload["total"] == 43
     assert all(item["channel"] == "hardtech" for item in hard_payload["items"])
     hard_default = next(c["defaultCount"] for c in payload["channels"] if c["key"] == "hardtech")
-    assert hard_default == 13
+    assert hard_default == 22
     assert all(
         item["qualityTier"] not in ("aggregator", "broad_feed", "jobs", "press_release")
         for item in hard_payload["items"] if item["defaultEnabled"]
@@ -182,6 +191,13 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     assert any(item["id"] == "nature" for item in searched.json()["data"]["items"])
     invalid_channel = admin.get("/api/v1/sources/catalog?channel=unknown")
     assert invalid_channel.status_code == 422
+    newsletters = admin.get("/api/v1/sources/catalog?category=newsletter")
+    assert newsletters.status_code == 200
+    news_data = newsletters.json()["data"]
+    assert any(item["id"] == "tldr-ai" for item in news_data["items"])
+    assert all(item["category"] == "newsletter" for item in news_data["items"])
+    assert "newsletter" in payload["categories"] and payload["qualityPolicy"]["tiers"]
+    assert admin.get("/api/v1/sources/catalog?category=unknown-kind").status_code == 422
 
     denied = employee.post("/api/v1/sources/catalog/import", json={"scopeId": "company", "channel": "hardtech"})
     assert denied.status_code == 403

@@ -97,6 +97,7 @@ def _can_manage_scope_sources(db: DBSession, user, scope_id: str) -> bool:
 def get_source_catalog(
     request: Request,
     channel: Optional[str] = None,
+    category: Optional[str] = None,
     q: Optional[str] = None,
     user=Depends(get_current_user),
 ):
@@ -124,16 +125,23 @@ def get_source_catalog(
         if channel not in channels_meta:
             raise validation_error("channel", "未知的来源频道。", "invalid")
         items = [item for item in items if item.get("channel") == channel]
+    categories = sorted({str(item.get("category")) for item in all_items if item.get("category")})
+    if category:
+        if category not in categories:
+            raise validation_error("category", "未知的来源类型。", "invalid")
+        items = [item for item in items if item.get("category") == category]
     needle = (q or "").strip().lower()
     if needle:
         items = [
             item for item in items
-            if needle in " ".join(str(item.get(k, "")) for k in ("id", "name", "url", "notes", "subcategory", "channel", "qualityTier")).lower()
+            if needle in " ".join(str(item.get(k, "")) for k in ("id", "name", "url", "notes", "subcategory", "channel", "category", "qualityTier")).lower()
         ]
     return wrap({
         "version": catalog.get("version"),
         "checkedAt": catalog.get("checkedAt"),
         "channels": channels,
+        "categories": categories,
+        "qualityPolicy": catalog.get("qualityPolicy") or {},
         "items": items,
         "total": len(items),
         "defaultTotal": sum(1 for item in all_items if item.get("defaultEnabled")),

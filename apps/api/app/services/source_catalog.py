@@ -126,9 +126,11 @@ def import_catalog(
                 **old_config,
                 "catalogId": item["id"], "catalogVersion": catalog.get("version"),
                 "verifiedAt": catalog.get("checkedAt"), "homepage": item.get("homepage"),
+                "category": item.get("category"),
                 "channel": item.get("channel"), "subcategory": item.get("subcategory"),
                 "qualityTier": item.get("qualityTier"), "priority": item.get("priority"),
                 "language": item.get("language"),
+                **({"contentFilter": item["contentFilter"]} if isinstance(item.get("contentFilter"), dict) else {}),
             }
             opt_in = explicitly_selected or (include_web and item.get("provider") == "web_diff")
             if opt_in:
@@ -164,9 +166,11 @@ def import_catalog(
                 config={
                     "catalogId": item["id"], "catalogVersion": catalog.get("version"),
                     "verifiedAt": catalog.get("checkedAt"), "homepage": item.get("homepage"),
+                    "category": item.get("category"),
                     "channel": item.get("channel"), "subcategory": item.get("subcategory"),
                     "qualityTier": item.get("qualityTier"), "priority": item.get("priority"),
                     "language": item.get("language"),
+                    **({"contentFilter": item["contentFilter"]} if isinstance(item.get("contentFilter"), dict) else {}),
                     **(
                         {"qualityOptIn": True}
                         if (explicitly_selected or (include_web and item.get("provider") == "web_diff"))

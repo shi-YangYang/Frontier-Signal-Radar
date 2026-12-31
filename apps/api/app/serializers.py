@@ -205,6 +205,7 @@ def source_dict(source: Source) -> dict:
         "state": source.state,
         "status": source.state,
         "config": mask_value(source.config or {}),
+        "category": config.get("category"),
         "channel": config.get("channel"),
         "subcategory": config.get("subcategory"),
         "qualityTier": config.get("qualityTier") or ("unclassified" if not config.get("catalogId") else None),
@@ -332,6 +333,7 @@ def post_dict(db: DBSession, post, *, include_content: bool = False) -> dict:
         "channel": channel,
         "subcategory": raw.get("subcategory"),
         "sourceTier": raw.get("qualityTier"),
+        "sourceCategory": raw.get("category"),
         "catalogId": raw.get("catalogId"),
     }
     if post.content_level != "link_only":

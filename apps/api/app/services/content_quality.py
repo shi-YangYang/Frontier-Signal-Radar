@@ -36,6 +36,7 @@ def source_taxonomy(source: Any) -> Dict[str, Any]:
     config = config if isinstance(config, dict) else {}
     channel = config.get("channel")
     return {
+        "category": config.get("category") if isinstance(config.get("category"), str) else None,
         "channel": channel if channel in VALID_CHANNELS else None,
         "subcategory": config.get("subcategory") if isinstance(config.get("subcategory"), str) else None,
         "qualityTier": config.get("qualityTier") if isinstance(config.get("qualityTier"), str) else None,
