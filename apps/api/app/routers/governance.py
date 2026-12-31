@@ -1987,3 +1987,107 @@ def create_restore_drill(
 def list_restore_drills(request: Request, user=Depends(ops_dependency), db: DBSession = Depends(get_db)):
     rows = db.scalars(select(RestoreDrill).order_by(RestoreDrill.created_at.desc()).limit(100)).all()
     return wrap({"items": [drill_dict(d) for d in rows], "total": len(rows)}, request)
+
+
+# ---------------------------------------------------------------------------
+# Admin model evaluation, activation and rollback (AC-53)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/admin/models/evaluate")
+def evaluate_admin_model(
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(require_global_role("admin")),
+    db: DBSession = Depends(get_db),
+):
+    from ..services.model_eval import DEFAULT_PROMPT_TEMPLATE, ModelEvalError, evaluate_model
+
+    data = body_dict(payload)
+    model_id = pick(data, "modelId", "model_id")
+    if model_id is not None and (not isinstance(model_id, str) or not model_id.strip()):
+        raise validation_error("modelId", "modelId 必须是非空字符串。", "type_error")
+    prompt_template = pick(data, "promptTemplate", "prompt_template", default=DEFAULT_PROMPT_TEMPLATE)
+    if not isinstance(prompt_template, str) or not prompt_template.strip():
+        raise validation_error("promptTemplate", "promptTemplate 必须是非空字符串。", "type_error")
+    prompt_template = prompt_template.strip()
+    threshold_raw = pick(data, "threshold", default=0.8)
+    if isinstance(threshold_raw, bool) or not isinstance(threshold_raw, (int, float)):
+        raise validation_error("threshold", "threshold 必须是 0 到 1 之间的数字。", "type_error")
+    threshold = float(threshold_raw)
+    if not 0.0 <= threshold <= 1.0:
+        raise validation_error("threshold", "threshold 必须在 0 到 1 之间。", "range")
+    activate = parse_bool(data.get("activate"), False)
+    case_ids = pick(data, "caseIds", "case_ids")
+    if case_ids is not None:
+        if (
+            not isinstance(case_ids, list)
+            or not case_ids
+            or any(not isinstance(item, str) or not item.strip() for item in case_ids)
+        ):
+            raise validation_error("caseIds", "caseIds 必须是非空字符串数组。", "type_error")
+        case_ids = [item.strip() for item in case_ids]
+
+    def handler():
+        try:
+            result = evaluate_model(
+                db,
+                model_id=model_id.strip() if isinstance(model_id, str) else None,
+                prompt_template=prompt_template,
+                threshold=threshold,
+                activate=activate,
+                case_ids=case_ids,
+                actor_id=user.id,
+                request=request,
+            )
+        except ModelEvalError as exc:
+            raise ApiError(exc.status_code, exc.code, exc.message, retryable=exc.retryable) from exc
+        return wrap(result, request), 200
+
+    return idempotent(db, user, request, "admin.model.evaluate", data, handler)
+
+
+@router.post("/admin/models/rollback")
+def rollback_admin_model(
+    request: Request,
+    payload: dict = Body(default={}),
+    user=Depends(require_global_role("admin")),
+    db: DBSession = Depends(get_db),
+):
+    from ..services.model_eval import ModelEvalError, rollback_model
+
+    data = body_dict(payload)
+    run_id = pick(data, "runId", "run_id")
+    if run_id is not None and (not isinstance(run_id, str) or not run_id.strip()):
+        raise validation_error("runId", "runId 必须是非空字符串。", "type_error")
+
+    def handler():
+        try:
+            result = rollback_model(
+                db,
+                run_id=run_id.strip() if isinstance(run_id, str) else None,
+                actor_id=user.id,
+                request=request,
+            )
+        except ModelEvalError as exc:
+            raise ApiError(exc.status_code, exc.code, exc.message, retryable=exc.retryable) from exc
+        return wrap(result, request), 200
+
+    return idempotent(db, user, request, "admin.model.rollback", data, handler)
+
+
+@router.get("/admin/models/evaluations")
+def list_admin_model_evaluations(
+    request: Request,
+    limit: Optional[str] = None,
+    user=Depends(require_global_role("admin")),
+    db: DBSession = Depends(get_db),
+):
+    from ..services.model_eval import MAX_EVAL_HISTORY, list_evaluations
+
+    limit_value = (
+        limit_param(limit, default=MAX_EVAL_HISTORY, maximum=MAX_EVAL_HISTORY)
+        if limit is not None
+        else MAX_EVAL_HISTORY
+    )
+    return wrap(list_evaluations(db, limit=limit_value), request)
