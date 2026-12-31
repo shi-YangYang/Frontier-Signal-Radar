@@ -111,6 +111,21 @@ def main() -> int:
     finally:
         db.close()
 
+    from app.config import get_settings
+
+    if get_settings().auto_import_catalog:
+        try:
+            from app.services.source_catalog import ensure_default_catalog
+
+            catalog_result = ensure_default_catalog()
+            if catalog_result:
+                print(
+                    f"来源目录已初始化：新增 {catalog_result.get('imported', 0)} 个，"
+                    f"恢复 {catalog_result.get('reactivated', 0)} 个，共 {catalog_result.get('skipped', 0)} 个已有。"
+                )
+        except Exception as exc:
+            print(f"警告：来源目录初始化失败（可在登录后手动导入）：{type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+
     # 仅输出非敏感信息；绝不打印密码或哈希。
     print(f"已创建首个管理员：{email}（id={user_id}，scope={company.id}）。请登录后尽快修改密码。")
     return 0

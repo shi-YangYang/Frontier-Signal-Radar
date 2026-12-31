@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     model_daily_budget_usd: float = 20.0
     external_delivery_enabled: bool = False
     allowed_outbound_hosts: str = ""
+    allow_catalog_hosts: bool = True
+    auto_import_catalog: bool = True
     scheduler_enabled: bool = False
 
     @property

@@ -14,6 +14,13 @@ from app.seed import run_seed  # noqa: E402
 if __name__ == "__main__":
     reset_settings_cache()
     result = run_seed()
+    from app.config import get_settings
+    from app.services.source_catalog import ensure_default_catalog
+
+    catalog = ensure_default_catalog() if get_settings().auto_import_catalog else None
+    if catalog:
+        result["catalogImported"] = catalog.get("imported", 0)
+        result["catalogReactivated"] = catalog.get("reactivated", 0)
     # Never print credentials or password hints; the demo password is documented only as a local fixture.
     safe = {k: v for k, v in result.items() if "password" not in k.lower()}
     print(safe)

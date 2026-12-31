@@ -83,7 +83,7 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=4, help="并发线程数（1-8）")
     parser.add_argument("--profile", default="rotate", help="请求头配置：rotate / chrome-mac / chrome-win / firefox / safari")
     parser.add_argument("--headers", default=None, help="额外请求头 JSON（不能覆盖 Authorization/Cookie/Host）")
-    parser.add_argument("--include-web", action="store_true", help="包含默认关闭的 web_diff 来源（需自行确认条款/授权）")
+    parser.add_argument("--include-web", action="store_true", help="兼容保留；所有目录来源现已默认包含")
     parser.add_argument("--allow-catalog-hosts", action="store_true", help="临时将所选目录来源域名加入 FSR_ALLOWED_OUTBOUND_HOSTS")
     parser.add_argument("--ingest", action="store_true", help="把结果写入指定 scope（默认只预览不写库）")
     parser.add_argument("--scope-id", default="company", help="--ingest 的目标 scope（默认 company）")
@@ -101,10 +101,6 @@ def main() -> int:
         if wanted_ids and item["id"] not in wanted_ids:
             continue
         if args.channel and item.get("channel") not in args.channel:
-            continue
-        if not args.include_web and not wanted_ids and not item.get("defaultEnabled", False):
-            continue
-        if item["provider"] == "web_diff" and not args.include_web and not wanted_ids:
             continue
         selected.append(item)
         hosts.add(urlparse(item["url"]).hostname or "")

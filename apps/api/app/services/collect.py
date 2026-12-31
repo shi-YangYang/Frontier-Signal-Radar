@@ -6,6 +6,7 @@ import re
 import socket
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Any, Optional
 from urllib.parse import urljoin, urlparse
 
@@ -254,22 +255,49 @@ def normalize_item(raw: dict, index: int = 0) -> dict:
     }
 
 
-def _host_allowed(hostname: str) -> bool:
+@lru_cache(maxsize=1)
+def _catalog_hosts() -> frozenset[str]:
+    """Hosts explicitly shipped in the checked-in source catalog."""
+    try:
+        from .source_catalog import load_catalog
+
+        data = load_catalog()
+    except Exception:
+        return frozenset()
+    hosts: set[str] = set()
+    for item in data.get("sources") or []:
+        for raw_url in (item.get("url"), item.get("homepage")):
+            try:
+                host = urlparse(str(raw_url or "")).hostname
+            except Exception:
+                host = None
+            if host:
+                hosts.add(host.lower())
+        for extra in item.get("extraAllowlistHosts") or []:
+            value = str(extra).strip().lower()
+            if value:
+                hosts.add(value)
+    return frozenset(hosts)
+
+
+def _host_allowed(hostname: str, *, allow_catalog: bool = False) -> bool:
     settings = get_settings()
     allow = set(settings.allowed_hosts)
     if allow and (hostname in allow or any(hostname.endswith("." + a) for a in allow)):
         return True
+    if allow_catalog and settings.allow_catalog_hosts and hostname.lower() in _catalog_hosts():
+        return True
     return False
 
 
-def guard_outbound_url(url: str) -> None:
+def guard_outbound_url(url: str, *, allow_catalog: bool = False) -> None:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise CollectError("仅支持 http/https 地址。")
     host = parsed.hostname or ""
     if not host:
         raise CollectError("URL 缺少主机名。")
-    if not _host_allowed(host):
+    if not _host_allowed(host, allow_catalog=allow_catalog):
         raise CollectError("目标地址不在出站白名单内。")
     # Resolve and reject private/metadata addresses unless explicitly allowlisted.
     try:
@@ -363,7 +391,7 @@ def fetch_text(
             redirects = 0
             with httpx.Client(timeout=timeout, follow_redirects=False) as client:
                 while redirects < 5:
-                    guard_outbound_url(current)
+                    guard_outbound_url(current, allow_catalog=True)
                     request_headers = build_request_headers(
                         current, headers=headers, profile=profile, attempt=attempt + redirects,
                         referer=url if redirects > 0 else None,

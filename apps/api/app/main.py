@@ -227,6 +227,22 @@ async def lifespan(app: FastAPI):
             logger.exception("Database bootstrap/seed failed during startup")
             if settings.auto_create:
                 raise
+    if settings.auto_import_catalog:
+        try:
+            from .services.source_catalog import ensure_default_catalog
+
+            summary = ensure_default_catalog()
+            if summary and (summary.get("imported") or summary.get("reactivated")):
+                logger.info(
+                    "Source catalog bootstrap: imported=%s reactivated=%s skipped=%s",
+                    summary.get("imported", 0),
+                    summary.get("reactivated", 0),
+                    summary.get("skipped", 0),
+                )
+        except Exception:
+            logger.exception("Source catalog bootstrap failed during startup")
+            if settings.auto_create:
+                raise
     yield
 
 
@@ -421,9 +437,9 @@ def create_app() -> FastAPI:
     def ready():
         return _ready_response()
 
-    from .routers import auth, collaboration, events, governance, ops_extra, profiles_answers, reports, research, rules_inbox, search_personal, sources, submissions
+    from .routers import auth, collaboration, events, governance, ops_extra, polling, profiles_answers, reports, research, rules_inbox, search_personal, sources, submissions
 
-    for module in (auth, sources, events, search_personal, research, profiles_answers, rules_inbox, collaboration, reports, ops_extra, governance, submissions):
+    for module in (auth, sources, polling, events, search_personal, research, profiles_answers, rules_inbox, collaboration, reports, ops_extra, governance, submissions):
         app.include_router(module.router, prefix=prefix)
 
     return app

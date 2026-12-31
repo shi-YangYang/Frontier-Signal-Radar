@@ -82,10 +82,12 @@ fi
 
 api_pid=""
 web_pid=""
+poll_pid=""
 cleanup() {
   trap - EXIT INT TERM
   [[ -n "$api_pid" ]] && kill "$api_pid" 2>/dev/null || true
   [[ -n "$web_pid" ]] && kill "$web_pid" 2>/dev/null || true
+  [[ -n "$poll_pid" ]] && kill "$poll_pid" 2>/dev/null || true
   wait 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -95,12 +97,39 @@ echo "==> 启动 API: http://127.0.0.1:${API_PORT}"
 "$PY" -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port "$API_PORT" --reload &
 api_pid=$!
 
+api_ready=0
+for _ in $(seq 1 90); do
+  if ! kill -0 "$api_pid" 2>/dev/null; then
+    api_status=0
+    wait "$api_pid" 2>/dev/null || api_status=$?
+    echo "错误: API 进程启动失败（退出码 ${api_status}）。请检查上方日志。" >&2
+    exit 1
+  fi
+  if "$PY" -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:${API_PORT}/health', timeout=1).status == 200 else 1)" 2>/dev/null; then
+    api_ready=1
+    break
+  fi
+  sleep 0.5
+done
+if [[ "$api_ready" -ne 1 ]]; then
+  echo "错误: API 在 45 秒内未就绪（http://127.0.0.1:${API_PORT}/health）。请检查上方日志与端口设置。" >&2
+  exit 1
+fi
+
 echo "==> 启动 Web: http://127.0.0.1:${WEB_PORT} （代理到 ${FSR_API_BASE_URL:-http://127.0.0.1:${API_PORT}}）"
 FSR_API_BASE_URL="${FSR_API_BASE_URL:-http://127.0.0.1:${API_PORT}}" PORT="$WEB_PORT" \
   npm --prefix apps/web run dev &
 web_pid=$!
 
-echo "按 Ctrl+C 同时停止 API 与 Web。"
+if [[ "${FSR_DEV_POLL:-1}" != "0" ]]; then
+  echo "==> 启动本地轮询器（每 ${FSR_DEV_POLL_SECONDS:-30} 秒批量轮询来源；FSR_DEV_POLL=0 可关闭）"
+  "$PY" scripts/dev_poller.py &
+  poll_pid=$!
+else
+  echo "提示: 已关闭本地轮询器（FSR_DEV_POLL=0）"
+fi
+
+echo "按 Ctrl+C 同时停止 API、Web 与本地轮询器。"
 while true; do
   if ! kill -0 "$api_pid" 2>/dev/null; then
     api_status=0
@@ -112,6 +141,12 @@ while true; do
     web_status=0
     wait "$web_pid" 2>/dev/null || web_status=$?
     echo "错误: Web 进程已退出（退出码 ${web_status}）。请检查上方日志；API 已同步停止。" >&2
+    exit 1
+  fi
+  if [[ -n "$poll_pid" ]] && ! kill -0 "$poll_pid" 2>/dev/null; then
+    poll_status=0
+    wait "$poll_pid" 2>/dev/null || poll_status=$?
+    echo "错误: 本地轮询器已退出（退出码 ${poll_status}）。请检查上方日志；API/Web 已同步停止。" >&2
     exit 1
   fi
   sleep 1
