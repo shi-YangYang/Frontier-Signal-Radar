@@ -362,7 +362,7 @@
 - **状态**：源失败显示最近错误与影响范围（覆盖缺口）；无来源时空态引导添加/导入目录；权限/登录挑战/授权过期明确提示暂停并换用授权 API；页面/结构变化转人工。
 - **数据/接口**：`GET/POST /sources`、`GET/PATCH /sources/{id}`、`POST /sources/preview`、`POST /sources/{id}/backfills`、`GET/POST/PATCH /packs`、`GET /packs/{id}/impact`、`/admin/sources`；worker `poll_source`/`dispatch_polling`；目录 `packages/sources/catalog.json`、`scripts/import_source_catalog.py`、`scripts/live_crawl.py`。
 - **权限**：admin/analyst 范围权限；来源配置属于运维，不自动赋予该源内容读取权；试取/抓取遵守白名单/协议/私网/大小/超时边界，不绕过登录/验证码。
-- **当前基线**：来源 CRUD/试取/补采/分组/源健康/worker 抓取/目录导入/135 源（**63 个默认精选 + 72 个需显式启用**）/实时爬取脚本已实现；管理端来源目录面板按四类频道/子类与关键词筛选、展示来源类型（官方实验室/专业媒体/中文媒体/Newsletter/研究论文/开源工具/社区聚合/政策标准/产品）、主题子类、质量层级（官方一手/精选合集/垂直专业/聚合/宽泛全量/招聘/通稿）与默认精选/需显式启用状态，批量或单条导入并给出出站白名单提示；入库质量门槛（占位/过短/乱码标题、促销/优惠券/通稿垃圾、点击诱饵标点、批次内重复链接；可按来源配置 include/exclude 关键词）在 `ingest_items` 执行并统计 `rejectedByQuality`；原文/事件暴露 `channel`、`subcategory`、`sourceTier` 并支持 `/posts`、`/feed`、`/events` 按四频道筛选；页面级差异结构化抽取待按站点条款配置。
+- **当前基线**：来源 CRUD/试取/补采/分组/源健康/worker 抓取/目录导入/135 源（**63 个默认精选 + 72 个需显式启用**）/实时爬取脚本已实现；管理端来源目录面板按四类频道/子类与关键词筛选、展示来源类型（官方实验室/机构、专业媒体、中文媒体、Newsletter/分析、研究论文、开源工具、社区聚合、政策标准、产品、招聘/职位、通稿/新闻稿）、主题子类、质量层级（官方一手/精选合集/垂直专业/聚合/宽泛全量/招聘/通稿）与默认精选/需显式启用状态，批量或单条导入并给出出站白名单提示；入库质量门槛（占位/过短/乱码标题、促销/优惠券/通稿垃圾、点击诱饵标点、批次内重复链接；可按来源配置 include/exclude 关键词）在 `ingest_items` 执行并统计 `rejectedByQuality`；原文/事件暴露 `channel`、`subcategory`、`sourceTier` 并支持 `/posts`、`/feed`、`/events` 按四频道筛选；页面级差异结构化抽取待按站点条款配置。
 
 ### 4.23 系统设置 `/admin/settings`
 

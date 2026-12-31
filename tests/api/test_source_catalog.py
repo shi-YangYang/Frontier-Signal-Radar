@@ -89,6 +89,14 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
     assert {"space", "physics", "materials", "medicine", "earth_climate"} <= set(data["channels"]["hardtech"]["subcategories"])
     assert {"safety", "analysis"} <= set(data["channels"]["ai_dev"]["subcategories"])
     assert "venture" in data["channels"]["product_business"]["subcategories"]
+    source_categories = {"lab", "media", "china", "newsletter", "research", "opensource", "community", "policy", "product", "jobs", "press_release"}
+    assert all(item.get("category") in source_categories for item in data["sources"])
+    assert set(data["qualityPolicy"]["sourceCategories"]) == source_categories
+    assert by_id["github-pytorch-releases"]["category"] == "opensource"
+    assert by_id["nasa"]["category"] == "lab"
+    assert by_id["pr-newswire"]["category"] == "press_release"
+    assert by_id["remoteok"]["category"] == "jobs"
+    assert by_id["nist-news"]["category"] == "policy"
     assert len({item["id"] for item in data["sources"]}) == total
     assert all(item["provider"] in {"rss", "json_api", "web_diff", "manual"} for item in data["sources"])
     assert {item["channel"] for item in data["sources"]} == {"ai_dev", "hardtech", "product_business", "industry"}

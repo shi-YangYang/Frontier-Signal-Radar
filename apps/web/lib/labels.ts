@@ -201,6 +201,8 @@ export const SOURCE_CATEGORY_LABELS: Record<string, string> = {
   community: "社区/聚合",
   policy: "政策/标准",
   product: "产品/发布",
+  jobs: "招聘/职位",
+  press_release: "通稿/新闻稿",
   ai_dev: "AI/开发",
   hardtech: "硬科技/科学",
   product_business: "产品与商业",
