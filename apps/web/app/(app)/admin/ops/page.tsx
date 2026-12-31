@@ -263,7 +263,6 @@ export default function AdminOpsPage() {
       <PageHeader
         eyebrow="管理端"
         title="运行中心"
-        description="查看采集、任务、投递、模型预算、团队使用、备份与脱敏审计。这里只展示可观测状态，不提供静默重发或覆盖生产数据的操作。"
         actions={<Button variant="secondary" size="sm" className="h-9" onClick={() => void refreshAll()}><RefreshCw className="size-3.5" aria-hidden="true" />刷新全部</Button>}
       />
       {opsError ? <InlineAlert variant="danger" title="运维操作未完成">{opsError}</InlineAlert> : null}
@@ -419,12 +418,11 @@ export default function AdminOpsPage() {
                 <CardContent className="space-y-2.5 px-4 pt-1">
                   <p className="text-sm font-semibold text-foreground">投递状态</p>
                   {Object.keys(deliveries).length === 0 ? <p className="text-xs text-muted-foreground">暂无投递记录。</p> : <div className="flex flex-wrap gap-1.5">{Object.entries(deliveries).map(([state, count]) => <span key={state} className={cn("chip", ["dead", "failed"].includes(state) && Number(count) > 0 && "border-destructive/35 text-destructive", state === "unknown" && Number(count) > 0 && "text-[var(--warning)]")}>{DELIVERY_STATE_LABELS[state] ?? state}：{String(count)}</span>)}</div>}
-                  <p className="text-xs leading-5 text-muted-foreground">结果未知（unknown）表示渠道已接收但回执无法确认，不会自动盲重发；可在上方「投递重试」处理其他失败项。</p>
                 </CardContent>
               </Card>
               <Card size="compact" className="gap-3">
                 <CardContent className="space-y-2.5 px-4 pt-1">
-                  <p className="text-sm font-semibold text-foreground">团队使用统计（仅按团队聚合，不做员工阅读排名）</p>
+                  <p className="text-sm font-semibold text-foreground">团队使用统计</p>
                   {teams.length === 0 ? <p className="text-xs text-muted-foreground">暂无团队范围或统计。</p> : (
                     <div className="space-y-2">
                       {teams.map((team, index) => {
@@ -439,7 +437,6 @@ export default function AdminOpsPage() {
                       })}
                     </div>
                   )}
-                  <p className="text-xs text-muted-foreground">团队成员少于 5 人时隐藏使用统计；仅聚合团队范围，不提供个人使用排名。</p>
                 </CardContent>
               </Card>
             </>
@@ -469,7 +466,7 @@ export default function AdminOpsPage() {
           {backupsQuery.loading && !backupsQuery.data ? <LoadingState label="正在读取备份…" rows={3} /> : backupsQuery.error && !backupsQuery.data ? <ErrorState error={backupsQuery.error} compact onRetry={backupsQuery.refresh} /> : (
             <Card size="compact" className="gap-0 py-1">
               <CardContent className="divide-y divide-border px-4">
-                {backups.length === 0 ? <p className="py-4 text-sm text-muted-foreground">还没有备份记录。点击「新建备份」创建逻辑备份清单；生产完整备份由部署环境执行。</p> : backups.map((backup, index) => {
+                {backups.length === 0 ? <p className="py-4 text-sm text-muted-foreground">还没有备份记录</p> : backups.map((backup, index) => {
                   const id = toText(backup.id, `backup-${index}`);
                   return (
                     <div key={id} className="flex flex-wrap items-start justify-between gap-2 py-3">
@@ -478,7 +475,7 @@ export default function AdminOpsPage() {
                     </div>
                   );
                 })}
-                <div className="flex flex-wrap items-center justify-between gap-2 py-3"><p className="text-xs leading-5 text-muted-foreground">默认恢复演练针对最新备份；仅记录检查结果，不覆盖生产数据。</p><Button variant="ghost" size="sm" onClick={() => void runDrill()} disabled={drillBusy !== null}><RotateCcw className="size-3.5" aria-hidden="true" />{drillBusy === "latest" ? "正在演练…" : "演练最新备份"}</Button></div>
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3"><Button variant="ghost" size="sm" onClick={() => void runDrill()} disabled={drillBusy !== null}><RotateCcw className="size-3.5" aria-hidden="true" />{drillBusy === "latest" ? "正在演练…" : "演练最新备份"}</Button></div>
               </CardContent>
             </Card>
           )}
@@ -488,7 +485,7 @@ export default function AdminOpsPage() {
                 {drills.slice(0, 6).map((drill, index) => {
                   const checkList = Array.isArray(toRecord(drill.checks).checklist) ? (toRecord(drill.checks).checklist as unknown[]).map(toRecord) : [];
                   const passed = checkList.filter((item) => item.passed === true).length;
-                  return <div key={toText(drill.id, `drill-${index}`)} className="py-2.5"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium text-foreground">演练 {toText(drill.id, "—")} · 备份 {toText(drill.backupId ?? drill.backup_id, "—")}</p><StatusBadge tone={toneFor(drill.status)} label={toText(drill.status, "—")} showIcon={false} /></div><p className="num mt-1 text-xs text-muted-foreground">{fmtDateTime(drill.finishedAt ?? drill.finished_at ?? drill.createdAt)} · {passed}/{checkList.length || "—"} 项检查通过 · 不覆盖生产数据</p></div>;
+                  return <div key={toText(drill.id, `drill-${index}`)} className="py-2.5"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium text-foreground">演练 {toText(drill.id, "—")} · 备份 {toText(drill.backupId ?? drill.backup_id, "—")}</p><StatusBadge tone={toneFor(drill.status)} label={toText(drill.status, "—")} showIcon={false} /></div><p className="num mt-1 text-xs text-muted-foreground">{fmtDateTime(drill.finishedAt ?? drill.finished_at ?? drill.createdAt)} · {passed}/{checkList.length || "—"} 项检查通过</p></div>;
                 })}
               </CardContent>
             </Card>
@@ -509,8 +506,7 @@ export default function AdminOpsPage() {
             <Button variant="ghost" size="sm" type="button" className="h-10" onClick={() => { const empty = { action: "", objectType: "", actorId: "", dateFrom: "", dateTo: "" }; setDraftFilters(empty); setFilters(empty); setAuditVersion((value) => value + 1); }}>清除</Button>
           </form>
         </Toolbar>
-        <p className="text-xs leading-5 text-muted-foreground">审计默认不包含正文、密钥、完整 Webhook 或私人提问；此处显示的 diff 已由服务端脱敏。</p>
-        {auditQuery.loading && !auditQuery.data ? <LoadingState label="正在读取审计日志…" rows={4} /> : auditQuery.error && !auditQuery.data ? <ErrorState error={auditQuery.error} onRetry={auditQuery.refresh} /> : audits.length === 0 ? <EmptyState title="当前条件没有审计记录" description="调整筛选条件或等待系统产生操作记录。" /> : (
+        {auditQuery.loading && !auditQuery.data ? <LoadingState label="正在读取审计日志…" rows={4} /> : auditQuery.error && !auditQuery.data ? <ErrorState error={auditQuery.error} onRetry={auditQuery.refresh} /> : audits.length === 0 ? <EmptyState title="当前条件没有审计记录"  /> : (
           <Card size="compact" className="gap-0 py-1">
             <CardContent className="divide-y divide-border px-4 sm:px-5">
               {audits.map((entry, index) => (
@@ -524,7 +520,6 @@ export default function AdminOpsPage() {
           </Card>
         )}
       </section>
-      <p className="text-xs text-muted-foreground">审计与用量为只读视图；角色权限与凭据在系统设置或部署环境中管理。回到 <Link href="/today" className="link">今日工作台</Link>。</p>
     </PageStack>
   );
 }

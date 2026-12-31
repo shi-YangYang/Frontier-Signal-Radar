@@ -314,7 +314,6 @@ export default function ReportsPage() {
       <PageHeader
         eyebrow="协作"
         title="报告中心"
-        description="从证据到结论、审阅与发布。作者不能审核自己的报告；已发布版本保留版本、水印与更正记录。"
         actions={
           <>
             <Button variant="secondary" size="sm" className="h-9" onClick={() => void refreshAll()} disabled={listQuery.loading}><RefreshCw className="size-3.5" aria-hidden="true" />刷新</Button>
@@ -355,7 +354,7 @@ export default function ReportsPage() {
       <section className="space-y-3" aria-labelledby="reports-list-heading">
         <SectionHeading id="reports-list-heading" title="报告列表" meta={`${reports.length} 份`} />
         {listQuery.loading && !listQuery.data ? <LoadingState label="正在读取报告…" rows={3} /> : listQuery.error && !listQuery.data ? <ErrorState error={listQuery.error} onRetry={listQuery.refresh} /> : reports.length === 0 ? (
-          <EmptyState icon={FileText} title="当前范围还没有报告" description="新建一份草稿，按模板章节撰写并关联证据事件，提交给其他审核人审阅。" action={<Button size="sm" onClick={() => setShowCreate(true)}>新建草稿</Button>} />
+          <EmptyState icon={FileText} title="当前范围还没有报告"  action={<Button size="sm" onClick={() => setShowCreate(true)}>新建草稿</Button>} />
         ) : (
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {reports.map((report, index) => {
@@ -398,14 +397,13 @@ export default function ReportsPage() {
                     {exporting === format ? "正在导出…" : `导出 ${REPORT_EXPORT_FORMAT_LABELS[format]}`}
                   </Button>
                 ))}
-                <span className="self-center text-xs text-muted-foreground">导出文件带范围、版本、时间与操作者水印。</span>
               </div>
               {exportIssue ? <InlineAlert variant="danger" title={exportIssue.title}>{exportIssue.message}</InlineAlert> : null}
             </CardContent>
           </Card>
 
           <Card size="compact" className="gap-4">
-            <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">编辑当前版本</CardTitle><p className="text-xs leading-5 text-muted-foreground">{editable ? "修改后点击保存；提交审核时会同时保存当前标题、章节与证据引用。" : "当前版本不可直接编辑；已发布版本请使用「更正」生成新草稿。"}</p></CardHeader>
+            <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">编辑当前版本</CardTitle></CardHeader>
             <CardContent className="px-4 sm:px-5">
               <form onSubmit={saveDraft} className="space-y-4">
                 {saveError ? <InlineAlert variant="danger" title={saveError.status === 403 ? "当前账号无权修改此报告" : saveError.status === 409 ? "报告版本冲突，请刷新" : "保存失败"} action={saveError.status === 409 ? <Button variant="secondary" size="sm" onClick={() => detailQuery.refresh()}><RefreshCw className="size-3.5" aria-hidden="true" />重新加载最新版本</Button> : undefined}>{saveError.message || "请稍后重试。"}</InlineAlert> : null}
@@ -445,7 +443,7 @@ export default function ReportsPage() {
           </Card>
 
           <Card size="compact" className="gap-4">
-            <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">审阅、发布与更正</CardTitle><p className="text-xs leading-5 text-muted-foreground">审批与发布需要同范围审核权限，且审核人不能是作者；退回与更正必须填写说明。</p></CardHeader>
+            <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">审阅、发布与更正</CardTitle></CardHeader>
             <CardContent className="space-y-3 px-4 sm:px-5">
               {actionError ? <InlineAlert variant="danger" title={actionError.status === 403 ? "当前账号无权执行此操作" : actionError.status === 409 ? "当前状态不允许此操作" : "操作未完成"}>{actionError.status === 403 && /作者|自己/.test(actionError.message) ? "作者不能审核或发布自己提交的报告，请由其他审核人处理。" : actionError.message || "请稍后重试。"}</InlineAlert> : null}
               <FormField label="审核 / 更正说明" htmlFor="report-action-reason" hint="退回或更正时必填；通过、发布、撤回可选填。"><Textarea id="report-action-reason" rows={2} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="说明判断依据、退回原因或更正内容" disabled={actionBusy} /></FormField>

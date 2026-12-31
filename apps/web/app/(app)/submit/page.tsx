@@ -94,7 +94,6 @@ export default function SubmitPage() {
       <PageHeader
         eyebrow="线索"
         title="提交情报"
-        description="提交公开链接作为采集线索。系统会查重并进入待审队列，不会绕过来源许可或访问权限。"
       />
 
       <Card size="compact" className="gap-4">
@@ -122,7 +121,7 @@ export default function SubmitPage() {
       <section className="space-y-3" aria-labelledby="submission-history">
         <SectionHeading id="submission-history" title="我的提交记录" meta={`${history.length} 条`} />
         {historyQuery.loading && !historyQuery.data ? <LoadingState label="正在读取提交记录…" rows={3} /> : historyQuery.error && !historyQuery.data ? <ErrorState error={historyQuery.error} onRetry={historyQuery.refresh} /> : history.length === 0 ? (
-          <EmptyState title="还没有提交记录" description="提交链接后，这里会显示查重与审核状态。" />
+          <EmptyState title="还没有提交记录"  />
         ) : (
           <Card size="compact" className="gap-0 py-1">
             <CardContent className="divide-y divide-border px-4 sm:px-5">

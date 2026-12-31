@@ -1,4 +1,4 @@
-# Frontier-Signal-Radar 详细产品设计
+# Frontier Signal Radar 详细产品设计
 
 > 依据《Frontier-Signal-Radar｜企业内部 AI 前沿情报平台 完整产品设计与开发任务书》与用户补充（可部署、不强制企业内网）。本文是**逐频道、逐板块、逐流程的详细设计说明**；标注「目标设计 / 当前基线 / 差距」时，以当前仓库实现与 `docs/acceptance-status.md` 为准，不把设计目标写成已实现事实。
 

@@ -229,13 +229,11 @@ export function ErrorState({
 export function EmptyState({
   icon: Icon = Inbox,
   title,
-  description,
   action,
   className,
 }: {
   icon?: LucideIcon;
   title: string;
-  description?: ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
@@ -250,9 +248,6 @@ export function EmptyState({
         <Icon className="size-5" aria-hidden="true" />
       </div>
       <p className="text-base font-semibold text-foreground">{title}</p>
-      {description ? (
-        <div className="max-w-md text-sm leading-6 text-muted-foreground">{description}</div>
-      ) : null}
       {action ? <div className="mt-2 flex flex-wrap justify-center gap-2">{action}</div> : null}
     </div>
   );

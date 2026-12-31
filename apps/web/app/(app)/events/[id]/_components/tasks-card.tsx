@@ -623,7 +623,7 @@ export function TasksCard({
 
         {tasks.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border bg-background/60 px-4 py-5 text-sm leading-6 text-muted-foreground">
-            这个事件还没有关联任务。可以新建一项任务，明确负责人、期限与完成标准。
+            还没有关联任务。
           </p>
         ) : (
           <ul className="space-y-2.5">

@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { BellRing, Eye, Layers3, Plus, Radio, Trash2 } from "lucide-react";
+import { Eye, Layers3, Plus, Trash2 } from "lucide-react";
 import { useSession } from "@/components/providers";
 import {
   Card,
@@ -253,7 +253,6 @@ export default function WatchPage() {
       <PageHeader
         eyebrow="订阅"
         title="关注"
-        description="区分「出现在动态」与「通知我」：关注只决定你看到什么和收到什么提醒，不会扩大内容访问范围。"
         actions={
           <Button size="sm" className="h-9" onClick={() => setShowWatchForm((value) => !value)}>
             <Plus className="size-3.5" aria-hidden="true" />
@@ -266,7 +265,6 @@ export default function WatchPage() {
         <Card size="compact" className="gap-4">
           <CardHeader className="px-4">
             <CardTitle as="h2" className="text-base font-semibold">新增关注</CardTitle>
-            <CardDescription>按专题、实体、来源、关键词或事件关注。</CardDescription>
           </CardHeader>
           <CardContent className="px-4">
             <form onSubmit={addWatch} className="space-y-3">
@@ -309,7 +307,6 @@ export default function WatchPage() {
           <EmptyState
             icon={Eye}
             title="还没有关注对象"
-            description="关注专题、企业或关键词后，新变化可以进入动态，或按你选择的方式提醒你。"
             action={<Button size="sm" onClick={() => setShowWatchForm(true)}>新增关注</Button>}
           />
         ) : (
@@ -394,9 +391,6 @@ export default function WatchPage() {
             </Button>
           }
         />
-        <p className="text-xs leading-5 text-muted-foreground">
-          来源分组只用于组织采集来源，不会改变访问权限。把某个分组设为关注后，可在关注列表中切换「动态」或「通知我」。
-        </p>
 
         {showPackForm ? (
           <Card size="compact" className="gap-3">
@@ -434,7 +428,6 @@ export default function WatchPage() {
           <EmptyState
             icon={Layers3}
             title="当前范围还没有来源分组"
-            description="可以新建一个分组来组织来源，稍后再向分组添加成员。"
             action={<Button size="sm" onClick={() => setShowPackForm(true)}>新建分组</Button>}
           />
         ) : (
@@ -509,11 +502,6 @@ export default function WatchPage() {
         )}
       </section>
 
-      <div className="flex items-center gap-2 rounded-2xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
-        <Radio className="size-3.5 shrink-0" aria-hidden="true" />
-        动态与通知相互独立：关闭通知后，内容仍会按你的关注出现在动态中。
-        <BellRing className="ml-auto size-3.5 shrink-0" aria-hidden="true" />
-      </div>
     </PageStack>
   );
 }

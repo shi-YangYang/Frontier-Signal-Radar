@@ -108,7 +108,7 @@ export function CommentsCard({
       <CardContent className="space-y-4 px-4 sm:px-5">
         {visibleComments.length === 0 && deletedComments.length === 0 ? (
           <p className="text-sm leading-6 text-muted-foreground">
-            还没有评论。可以补充判断、提出反例或说明需要核实的点。
+            还没有评论。
           </p>
         ) : (
           <ul className="space-y-3">

@@ -177,7 +177,7 @@ export default function EntityDetailPage() {
     return <PageStack><Link href="/entities" className="link inline-flex w-fit items-center gap-1.5 text-sm"><ArrowLeft className="size-3.5" aria-hidden="true" />返回实体</Link><ErrorState error={query.error} onRetry={query.refresh} /></PageStack>;
   }
   if (!parsed) {
-    return <EmptyState title="内容不可用或无权访问" description="请确认实体链接是否正确。" action={<Link href="/entities" className="link text-sm">返回实体</Link>} />;
+    return <EmptyState title="内容不可用或无权访问"  action={<Link href="/entities" className="link text-sm">返回实体</Link>} />;
   }
 
   const { entity, aliases, products, events, sources } = parsed;
@@ -232,7 +232,7 @@ export default function EntityDetailPage() {
       <section className="space-y-3" aria-labelledby="entity-timeline">
         <SectionHeading id="entity-timeline" title="事件时间线" meta={`${events.length} 条`} />
         {events.length === 0 ? (
-          <EmptyState title="暂无关联事件" description="当该实体出现在已入库事件中时，会按时间展示在这里。" />
+          <EmptyState title="暂无关联事件"  />
         ) : (
           <Card size="compact" className="gap-3 overflow-hidden">
             <CardContent className="space-y-3 px-2 pt-1 sm:px-4">
@@ -348,7 +348,6 @@ export default function EntityDetailPage() {
                 </table>
               </div>
             ) : null}
-            <p className="text-xs leading-5 text-muted-foreground">缺失值显示为「未知」，不按零处理；币种、单位或统计口径不同的单元格标记为「不可比」。</p>
           </CardContent>
         </Card>
       </section>

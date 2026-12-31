@@ -109,7 +109,7 @@ export function ReportExportsPanel({
       ) : null}
       {scopeMode === "current" && !editionId ? (
         <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">
-          选择报告后查看该版本的导出记录，或切换为「全部」。
+          暂无导出记录
         </p>
       ) : exportsQuery.loading && !exportsQuery.data ? (
         <LoadingState label="正在读取导出记录…" rows={2} />

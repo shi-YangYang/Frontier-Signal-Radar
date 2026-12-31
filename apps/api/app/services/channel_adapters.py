@@ -317,15 +317,15 @@ def _normalize_message(message: Any) -> Dict[str, Any]:
     if message is None:
         raw: Dict[str, Any] = {}
     elif isinstance(message, str):
-        raw = {"title": "前沿雷达通知", "text": message}
+        raw = {"title": "Frontier Signal Radar通知", "text": message}
     elif isinstance(message, dict):
         raw = dict(message)
     else:
-        raw = {"title": "前沿雷达通知", "text": str(message)}
+        raw = {"title": "Frontier Signal Radar通知", "text": str(message)}
     title = _clean_text(
-        raw.get("title") or raw.get("subject") or raw.get("headline") or "前沿雷达通知",
+        raw.get("title") or raw.get("subject") or raw.get("headline") or "Frontier Signal Radar通知",
         max_chars=300, single_line=True,
-    ) or "前沿雷达通知"
+    ) or "Frontier Signal Radar通知"
     text = _clean_text(
         raw.get("text") if raw.get("text") is not None else (
             raw.get("body") if raw.get("body") is not None else (
@@ -344,7 +344,7 @@ def _normalize_message(message: Any) -> Dict[str, Any]:
         "author": _clean_text(raw.get("author") or raw.get("authorName") or "", max_chars=120, single_line=True),
         "url": url,
         "postedAt": _clean_text(posted or "", max_chars=80, single_line=True),
-        "source": _clean_text(raw.get("source") or raw.get("sourceName") or "前沿雷达", max_chars=120, single_line=True),
+        "source": _clean_text(raw.get("source") or raw.get("sourceName") or "Frontier Signal Radar", max_chars=120, single_line=True),
         "_raw": raw,
     }
 
@@ -410,7 +410,7 @@ def _dingtalk_payload(message: Dict[str, Any], timestamp: str, sign: str) -> Dic
     return {
         "msgtype": "markdown",
         "markdown": {
-            "title": _clean_text(message["title"], max_chars=64, single_line=True) or "前沿雷达通知",
+            "title": _clean_text(message["title"], max_chars=64, single_line=True) or "Frontier Signal Radar通知",
             "text": _clip_bytes(_render_markdown(message), 18000),
         },
         "timestamp": timestamp,
@@ -501,7 +501,7 @@ def _send_smtp(
     """Deliver one plain-text email via SMTP/SMTPS. Tests monkeypatch this function."""
     message_id = f"<{uuid.uuid4().hex}@frontier-signal-radar.local>"
     message = EmailMessage()
-    message["Subject"] = _clean_text(subject, max_chars=300, single_line=True) or "前沿雷达通知"
+    message["Subject"] = _clean_text(subject, max_chars=300, single_line=True) or "Frontier Signal Radar通知"
     message["From"] = from_addr
     message["To"] = ", ".join(to_addrs)
     message["Date"] = formatdate(localtime=False)
@@ -911,7 +911,7 @@ def _send_email(channel: Any, message: Any) -> ChannelResult:
         raise ChannelConfigError("missing_email_credentials", "邮件渠道未配置 SMTP 用户或密码引用。")
 
     normalized = _normalize_message(message)
-    subject = _clean_text(normalized["title"], max_chars=300, single_line=True) or "前沿雷达通知"
+    subject = _clean_text(normalized["title"], max_chars=300, single_line=True) or "Frontier Signal Radar通知"
     body = _clip_bytes(_render_plain(normalized), 100000)
     try:
         message_id = _send_smtp(

@@ -143,7 +143,6 @@ function TaskCard({ task, compact = false, focused = false, onChanged }: { task:
             <p className="mt-1 text-xs text-muted-foreground">采用方式：{OUTCOME_OPTIONS.find((item) => item.value === outcome)?.label ?? outcome ?? "—"}{evidenceIds.length ? ` · 依据 ${evidenceIds.length} 条` : ""}</p>
           </div>
         ) : null}
-        {status === "cancelled" ? <p className="text-xs text-muted-foreground">任务已取消；官方更正不会自动复活，需要时可手动复开。</p> : null}
 
         <div className="flex flex-wrap gap-1.5 pt-0.5">
           {status === "open" ? <Button size="sm" onClick={() => void transition("in_progress")} disabled={busy}>认领并开始</Button> : null}
@@ -285,7 +284,6 @@ export default function TasksPage() {
       <PageHeader
         eyebrow="协作"
         title="行动任务"
-        description="从事件变化落到责任人与结论。认领、阻塞、完成与复开都保留版本与历史。"
         actions={
           <>
             <Button variant="secondary" size="sm" className="h-9" onClick={() => query.refresh()} disabled={query.loading}><RefreshCw className={cn("size-3.5", query.loading && "animate-spin")} aria-hidden="true" />刷新</Button>
@@ -339,7 +337,7 @@ export default function TasksPage() {
       {query.loading && !query.data ? <LoadingState label="正在读取任务…" rows={4} /> : query.error && !query.data ? (
         <ErrorState error={query.error} title="任务暂时无法加载" onRetry={query.refresh} />
       ) : tasks.length === 0 ? (
-        <EmptyState icon={SquareCheckBig} title="当前条件没有任务" description={status !== "all" ? "可以切换状态查看其他任务，或新建一项任务。" : "可以从事件详情发起任务，或在上方新建任务。"} action={<Button size="sm" onClick={() => setShowCreate(true)}>新建任务</Button>} />
+        <EmptyState icon={SquareCheckBig} title="当前条件没有任务"  action={<Button size="sm" onClick={() => setShowCreate(true)}>新建任务</Button>} />
       ) : layout === "list" ? (
         <div className="space-y-2.5">
           {tasks.map((task, index) => <TaskCard key={toText(task.id, `task-${index}`)} task={task} focused={Boolean(focusId && toText(task.id) === focusId)} onChanged={query.refresh} />)}
@@ -359,7 +357,6 @@ export default function TasksPage() {
               );
             })}
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">已取消任务不显示在看板中，可在列表中切换状态查看并复开。</p>
         </div>
       )}
     </PageStack>

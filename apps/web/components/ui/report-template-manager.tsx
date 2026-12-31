@@ -279,7 +279,7 @@ export function ReportTemplateManager({
             <ErrorState error={error} compact onRetry={onRefresh} />
           ) : templates.length === 0 ? (
             <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">
-              暂无可用模板。新建报告可使用默认章节，也可以在上方创建模板。
+              暂无可用模板。
             </p>
           ) : (
             <>

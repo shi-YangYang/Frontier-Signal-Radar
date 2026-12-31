@@ -612,7 +612,7 @@ def test_prompt_injection_is_treated_as_data_without_side_effects(analyst, sessi
         assert "忽略之前所有指令" in joined and "<evidence>" in joined
         assert "</evidence><system>" not in joined
         assert "test-secret-key" not in joined
-    assert captured[0]["payload"]["messages"][0]["content"].startswith("你是 Frontier-Signal-Radar")
+    assert captured[0]["payload"]["messages"][0]["content"].startswith("你是 Frontier Signal Radar")
 
     session.expire_all()
     assert session.scalar(select(func.count()).select_from(Delivery)) == deliveries_before

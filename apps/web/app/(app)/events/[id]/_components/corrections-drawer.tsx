@@ -119,7 +119,6 @@ export function CorrectionsDrawer({
           </span>
           <div>
             <p className="text-sm font-semibold text-foreground">提交纠错</p>
-            <p className="text-[11px] text-muted-foreground">审核前不会改动当前事实</p>
           </div>
         </div>
         <Button variant="ghost" size="icon" aria-label="关闭纠错表单" onClick={close} disabled={busy}>

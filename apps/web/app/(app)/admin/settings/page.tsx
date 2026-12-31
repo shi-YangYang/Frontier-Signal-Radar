@@ -41,21 +41,6 @@ const POLICY_LABELS: Record<string, string> = {
   security: "生产环境会话 Cookie 强制 Secure",
   features: "允许写入演示数据",
 };
-const POLICY_IMPACT: Record<string, string> = {
-  retention: "下次维护任务按数据库策略执行；仅清理满足依赖保护条件的过期数据，不会立即删除。",
-  model_budget: "达到 80% 发出告警，达到 100% 暂停非必要智能分析；关键词检索与人工报告继续可用。",
-  outbound: "需同时开启部署配置与运行时策略；仅在渠道已启用、已审批且持有读权时生效，不会自动开启渠道。",
-  security: "仅在 FSR_ENV=production 且本策略开启时生效，下次登录及清除 Cookie 时使用。",
-  features: "保存后不会立即创建或删除数据；下次执行种子或启动时按有效值决定是否写入虚构演示数据。",
-};
-const POLICY_KEY_BY_DIFF: Record<string, string> = {
-  retention: "retention",
-  budget: "model_budget",
-  externalDelivery: "outbound",
-  cookieSecure: "security",
-  demoData: "features",
-};
-
 function policyValue(settings: AnyRecord, key: string): AnyRecord {
   return toRecord(settings[key]);
 }
@@ -272,7 +257,6 @@ export default function AdminSettingsPage() {
       <PageHeader
         eyebrow="管理端"
         title="系统设置"
-        description="策略、通知渠道与模型均受权限和出站开关约束。保存前展示变更差异与影响；凭据只保存引用，不接受明文密钥。"
       />
 
       <Card size="compact" className="gap-4">
@@ -289,32 +273,29 @@ export default function AdminSettingsPage() {
                 <FormField label="模型每日预算（USD）" htmlFor="policy-budget"><Input id="policy-budget" type="number" value={dailyBudget} onChange={setDailyBudget} disabled={policyBusy} /></FormField>
                 <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5">
                   <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-foreground">外部投递总开关</span><Switch checked={externalDelivery} onCheckedChange={setExternalDelivery} ariaLabel="外部投递总开关" disabled={policyBusy} /></div>
-                  <p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{outboundEffective ? "已生效" : "未生效"}（部署开关：{outboundEnvEnabled ? "开" : "关"}，运行时策略：{outboundPolicyEnabled ? "开" : "关"}）；仅对已启用、已审批且有权限的渠道生效。</p>
+                  <p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{outboundEffective ? "已生效" : "未生效"}</p>
                 </div>
               </div>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><div className="flex items-center justify-between gap-2"><span className="text-sm text-foreground">生产 Cookie 强制 Secure</span><Switch checked={cookieSecure} onCheckedChange={setCookieSecure} ariaLabel="生产 Cookie 强制 Secure" disabled={policyBusy} /></div><p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{cookieEffective ? "生效" : "不生效"}（{cookieProduction ? "生产环境" : "非生产环境，仅调试期不强制"}）；下次登录生效。</p></div>
-                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><div className="flex items-center justify-between gap-2"><span className="text-sm text-foreground">允许演示数据</span><Switch checked={demoData} onCheckedChange={setDemoData} ariaLabel="允许演示数据" disabled={policyBusy} /></div><p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{demoEffective ? "有效" : "关闭"}；不会立即创建或删除演示数据，下次种子/启动生效。</p></div>
-                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><p className="text-sm text-foreground">不提供公开注册</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground">账号由管理员创建；演示数据与登录方式开关不开放匿名注册。</p></div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><div className="flex items-center justify-between gap-2"><span className="text-sm text-foreground">生产 Cookie 强制 Secure</span><Switch checked={cookieSecure} onCheckedChange={setCookieSecure} ariaLabel="生产 Cookie 强制 Secure" disabled={policyBusy} /></div><p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{cookieEffective ? "生效" : "不生效"}</p></div>
+                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5"><div className="flex items-center justify-between gap-2"><span className="text-sm text-foreground">允许演示数据</span><Switch checked={demoData} onCheckedChange={setDemoData} ariaLabel="允许演示数据" disabled={policyBusy} /></div><p className="mt-1 text-[11px] leading-4 text-muted-foreground">当前{demoEffective ? "有效" : "关闭"}</p></div>
               </div>
 
               <div className="rounded-xl border border-border bg-background/55 px-3.5 py-3">
                 <p className="text-sm font-semibold text-foreground">保存前差异与影响</p>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">后端有效保留期：文章 {toText(effectiveRetention.postDays, "—")} 天 / 审计 {toText(effectiveRetention.auditDays, "—")} 天 / 导出 {toText(effectiveRetention.exportDays, "—")} 天；有效每日模型预算：{optionalText(effectiveBudget) ?? toText(effectiveBudget, "—")} USD。</p>
-                {policyDiff.length === 0 ? <p className="mt-1 text-xs leading-5 text-muted-foreground">当前没有修改。保存后将写入审计日志（脱敏差异），不会触发清理、外发或数据重建。</p> : (
+                {policyDiff.length === 0 ? <p className="mt-1 text-xs leading-5 text-muted-foreground">当前没有修改。</p> : (
                   <ul className="mt-2 space-y-2">
                     {policyDiff.map((item) => (
                       <li key={item.key} className="rounded-lg border border-border/80 bg-card px-3 py-2 text-xs leading-5">
                         <p className="font-medium text-foreground">{item.label}</p>
                         <p className="mt-0.5 text-muted-foreground"><span className="line-through">{item.before}</span> → <span className="font-medium text-foreground">{item.after}</span></p>
-                        <p className="mt-0.5 text-muted-foreground">{POLICY_IMPACT[POLICY_KEY_BY_DIFF[item.key] ?? item.key] ?? "保存后写入审计日志。"}</p>
                       </li>
                     ))}
                   </ul>
                 )}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground">策略变更不会自动批准渠道或发放新权限。</p>
                 <Button type="submit" size="sm" disabled={policyBusy || !dirty}><Save className="size-3.5" aria-hidden="true" />{policyBusy ? "正在保存…" : dirty ? "确认保存策略" : "没有待保存变更"}</Button>
               </div>
             </form>
@@ -326,7 +307,7 @@ export default function AdminSettingsPage() {
         <SectionHeading id="admin-channels-heading" title="通知渠道" meta={`${channels.length} 个`} action={<Button variant="ghost" size="sm" onClick={() => channelsQuery.refresh()} disabled={channelsQuery.loading}>刷新</Button>} />
         {channelActionError ? <InlineAlert variant="danger" title="渠道状态未更新">{channelActionError}</InlineAlert> : null}
         <Card size="compact" className="gap-3">
-          <CardHeader className="px-4 sm:px-5"><CardTitle as="h3" className="text-sm font-semibold">新增渠道</CardTitle><p className="text-xs leading-5 text-muted-foreground">外部渠道创建后强制处于未启用、未审批状态，不会执行真实外发；配置中的 webhookUrl、secret、SMTP 凭据及凭据引用只填写 <code className="font-mono">env:</code> 引用名，不要粘贴明文 Webhook 或密钥。审批并启用后仍需开启外部投递开关。</p></CardHeader>
+          <CardHeader className="px-4 sm:px-5"><CardTitle as="h3" className="text-sm font-semibold">新增渠道</CardTitle></CardHeader>
           <CardContent className="px-4 sm:px-5">
             <form onSubmit={createChannel} className="space-y-3">
               {channelError ? <InlineAlert variant="danger" title="渠道未创建">{channelError}</InlineAlert> : null}
@@ -341,7 +322,7 @@ export default function AdminSettingsPage() {
             </form>
           </CardContent>
         </Card>
-        {channelsQuery.loading && !channelsQuery.data ? <LoadingState label="正在读取渠道…" rows={2} /> : channelsQuery.error && !channelsQuery.data ? <ErrorState error={channelsQuery.error} compact onRetry={channelsQuery.refresh} /> : channels.length === 0 ? <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">还没有配置通知渠道；站内通知使用范围默认渠道即可。</p> : (
+        {channelsQuery.loading && !channelsQuery.data ? <LoadingState label="正在读取渠道…" rows={2} /> : channelsQuery.error && !channelsQuery.data ? <ErrorState error={channelsQuery.error} compact onRetry={channelsQuery.refresh} /> : channels.length === 0 ? <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">还没有配置通知渠道</p> : (
           <div className="grid gap-3 lg:grid-cols-2">
             {channels.map((channel, index) => {
               const id = toText(channel.id, `channel-${index}`);
@@ -367,7 +348,7 @@ export default function AdminSettingsPage() {
                         {enabled ? <PowerOff className="size-3.5" aria-hidden="true" /> : <Power className="size-3.5" aria-hidden="true" />}
                         {enabled ? "停用" : "启用"}
                       </Button>
-                      {external && (!enabled || !approved) ? <span className="text-[11px] text-muted-foreground">{approved ? "已审批，待启用" : "需先审批，启用后并开启外部投递才能测试与发送"}</span> : null}
+
                     </div>
                     {test?.message ? <p role={test.ok ? "status" : "alert"} className={`rounded-lg px-3 py-2 text-xs leading-5 ${test.ok ? "bg-[color-mix(in_oklab,var(--success)_8%,var(--card))] text-foreground/85" : "bg-[color-mix(in_oklab,var(--destructive)_7%,var(--card))] text-foreground/85"}`}>{test.message}</p> : null}
                   </CardContent>
@@ -388,11 +369,10 @@ export default function AdminSettingsPage() {
                 <span className="text-foreground/85">当前模型：{toText(modelsData.currentModel, "offline-rules")}</span>
                 <span className="text-muted-foreground">· 运行时：{toText(modelsData.runtimeModel, "offline-rules")}</span>
                 {modelsData.modelEnabled ? <span className="chip">外部执行器已启用</span> : <span className="chip">部署未启用外部执行器</span>}
-                {optionalText(modelsData.degradedReason ?? modelsData.note) ? <p className="w-full text-xs leading-5 text-muted-foreground">{toText(modelsData.degradedReason ?? modelsData.note)}</p> : null}
               </CardContent>
             </Card>
             <Card size="compact" className="gap-3">
-              <CardHeader className="px-4 sm:px-5"><CardTitle as="h3" className="text-sm font-semibold">添加模型配置</CardTitle><p className="text-xs leading-5 text-muted-foreground">仅保存凭据引用名与尾号展示，明文密钥会被服务端拒绝。模型降级路径与在线校验策略不由本表单关闭。</p></CardHeader>
+              <CardHeader className="px-4 sm:px-5"><CardTitle as="h3" className="text-sm font-semibold">添加模型配置</CardTitle></CardHeader>
               <CardContent className="px-4 sm:px-5">
                 <form onSubmit={createModel} className="space-y-3">
                   {modelError ? <InlineAlert variant="danger" title="模型配置未保存">{modelError.message}{modelError.fieldErrors && Object.keys(modelError.fieldErrors).length ? `（${Object.values(modelError.fieldErrors).flat().join("；")}）` : ""}</InlineAlert> : null}
@@ -423,7 +403,6 @@ export default function AdminSettingsPage() {
           </>
         )}
       </section>
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><ShieldCheck className="size-3.5" aria-hidden="true" />审计号与操作者记录由服务端统一写入；当前页面不显示或保存任何明文密钥。</p>
     </PageStack>
   );
 }

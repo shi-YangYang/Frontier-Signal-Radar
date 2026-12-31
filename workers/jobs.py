@@ -933,11 +933,11 @@ def _external_delivery_message(delivery: Delivery, event: Optional[Event], chann
     config = channel.config if isinstance(channel.config, dict) else {}
     include_content = str(config.get("includeContent", "")).strip().lower() in ("1", "true", "yes", "on")
     if kind in channel_adapters.GROUP_CHAT_KINDS and not include_content:
-        title = "前沿雷达通知"
-        text = "您有一条新的情报更新，请登录前沿雷达查看。"
+        title = "Frontier Signal Radar通知"
+        text = "您有一条新的情报更新，请登录Frontier Signal Radar查看。"
         author = ""
         url = ""
-        source = "前沿雷达"
+        source = "Frontier Signal Radar"
     else:
         title = str(payload.get("title") or payload.get("headline") or "").strip()
         if not title:
@@ -949,7 +949,7 @@ def _external_delivery_message(delivery: Delivery, event: Optional[Event], chann
         )
         author = str(payload.get("author") or "")
         url = str(payload.get("url") or payload.get("eventUrl") or "")
-        source = str(payload.get("source") or "前沿雷达")
+        source = str(payload.get("source") or "Frontier Signal Radar")
     posted_at = payload.get("postedAt") or payload.get("posted_at")
     if not posted_at and event is not None:
         published = event.first_published_at or event.occurred_at
@@ -961,7 +961,7 @@ def _external_delivery_message(delivery: Delivery, event: Optional[Event], chann
         "author": author[:120],
         "url": url[:1000],
         "postedAt": str(posted_at or ""),
-        "source": source[:120] or "前沿雷达",
+        "source": source[:120] or "Frontier Signal Radar",
         "kind": delivery.kind,
         "eventId": delivery.event_id,
         "eventRevision": delivery.event_rev,

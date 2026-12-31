@@ -19,9 +19,6 @@ export default function GlobalError({
           <AlertTriangle className="size-5" aria-hidden="true" />
         </div>
         <h1 className="text-xl font-semibold">页面暂时无法加载</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          刚才的操作没有完成。你可以重试，或返回今日工作台继续浏览。
-        </p>
         {error.digest ? (
           <p className="mt-3 font-mono text-xs text-muted-foreground">
             追踪编号：{error.digest}

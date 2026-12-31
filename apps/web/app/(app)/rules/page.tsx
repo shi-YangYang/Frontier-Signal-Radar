@@ -396,7 +396,6 @@ export default function RulesPage() {
       <PageHeader
         eyebrow="通知与规则"
         title="通知规则"
-        description="决定哪些变化在何时通知谁。任何规则都不会扩大内容访问范围；预演与线上使用同一套判断且无副作用。"
         actions={
           <>
             <Button variant="secondary" size="sm" className="h-9" onClick={() => listQuery.refresh()} disabled={listQuery.loading}>
@@ -411,7 +410,6 @@ export default function RulesPage() {
         <Card id="rule-form" size="compact" className="scroll-mt-20 gap-4">
           <CardHeader className="px-4 sm:px-5">
             <CardTitle as="h2" className="text-base font-semibold">{editingId ? "编辑规则（保存后生成新版本）" : "新建规则草稿"}</CardTitle>
-            <p className="text-xs leading-5 text-muted-foreground">条件字段与操作符均来自白名单；保存草稿不会立即通知，需在列表中启用。</p>
           </CardHeader>
           <CardContent className="px-4 sm:px-5">
             <form onSubmit={saveRule} className="space-y-4" key={formVersion}>
@@ -468,7 +466,6 @@ export default function RulesPage() {
               ) : null}
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs leading-5 text-muted-foreground">外部渠道需先由管理员完成审批并开启，且同时开启环境变量与运行时外部投递策略；否则请使用站内通知。</p>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" size="sm" type="button" onClick={() => { setFormOpen(false); setFormError(null); }} disabled={saving}>取消</Button>
                   <Button variant="secondary" size="sm" type="button" onClick={() => void previewCurrent()} disabled={previewing || saving}><Play className="size-3.5" aria-hidden="true" />{previewing ? "正在预演…" : "预演近 7 天"}</Button>
@@ -484,7 +481,7 @@ export default function RulesPage() {
       {preview ? (
         <Card size="compact" className="gap-4 border-[color-mix(in_oklab,var(--primary)_30%,var(--border))]">
           <CardHeader className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5">
-            <div><CardTitle as="h2" className="text-base font-semibold">预演结果</CardTitle><p className="mt-0.5 text-xs text-muted-foreground">{previewLabel} · 使用与线上相同的决策判断，无副作用</p></div>
+            <CardTitle as="h2" className="text-base font-semibold">预演结果</CardTitle>
             <StatusBadge tone="success" label="实际发送 0" showIcon={false} />
           </CardHeader>
           <CardContent className="space-y-4 px-4 sm:px-5">
@@ -517,7 +514,6 @@ export default function RulesPage() {
                 </ul>
               )}
             </div>
-            <p className="rounded-xl border border-dashed border-border px-3.5 py-2.5 text-xs leading-5 text-muted-foreground">预演不写入投递记录、不消耗限额、不触发任何外部发送。「实际发送 0」是预演本身的固定结果。</p>
           </CardContent>
         </Card>
       ) : null}
@@ -525,7 +521,7 @@ export default function RulesPage() {
       <section className="space-y-3" aria-labelledby="rules-list-heading">
         <SectionHeading id="rules-list-heading" title="已有规则" meta={`${rules.length} 条`} />
         {listQuery.loading && !listQuery.data ? <LoadingState label="正在读取规则…" rows={4} /> : listQuery.error && !listQuery.data ? <ErrorState error={listQuery.error} onRetry={listQuery.refresh} /> : rules.length === 0 ? (
-          <EmptyState icon={BellRing} title="当前范围还没有通知规则" description="新建规则后先预演近 7 天命中与抑制情况，再决定是否启用。" action={<Button size="sm" onClick={openCreate}>新建规则</Button>} />
+          <EmptyState icon={BellRing} title="当前范围还没有通知规则"  action={<Button size="sm" onClick={openCreate}>新建规则</Button>} />
         ) : (
           <div className="space-y-3">
             {rules.map((rule, index) => {
@@ -563,7 +559,6 @@ export default function RulesPage() {
                   <CardContent className="space-y-2 px-4 sm:px-5">
                     <p className="num text-sm text-foreground/85">近 7 天：命中 {matched ?? "—"} · 发送 {sent ?? "—"} · 抑制 {suppressed ?? "—"}</p>
                     <p className="text-xs text-muted-foreground">最近异常：{lastError ?? "暂无异常"}</p>
-                    {status === "archived" ? <p className="text-xs text-muted-foreground">已归档规则不再匹配新变化。</p> : null}
                   </CardContent>
                 </Card>
               );

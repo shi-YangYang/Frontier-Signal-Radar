@@ -179,7 +179,6 @@ export default function AdminSourcesPage() {
       <PageHeader
         eyebrow="管理端"
         title="来源管理"
-        description="试取预览不写入来源、游标或原始资讯；添加来源、暂停/恢复采集与历史回补都保留状态与限制说明。"
         actions={
           <>
             <Link href="/watch" className={buttonClass("secondary", "sm", "h-9")}>来源分组管理</Link>
@@ -198,16 +197,15 @@ export default function AdminSourcesPage() {
 
       {mode === "preview" ? (
         <Card size="compact" className="gap-4">
-          <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">试取预览（Dry-run）</CardTitle><p className="text-xs leading-5 text-muted-foreground">只拉取并标准化少量样例，显示风险提示；不会创建来源、写游标或写入任何业务数据。</p></CardHeader>
+          <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">试取预览</CardTitle></CardHeader>
           <CardContent className="space-y-3 px-4 sm:px-5">
             {previewError ? <InlineAlert variant="danger" title="试取未完成">{previewError.message || "请检查地址、类型与样例内容。"}</InlineAlert> : null}
             <form onSubmit={runPreview} className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-3">
                 <FieldSelect label="来源类型" value={previewProvider} onValueChange={setPreviewProvider} options={PROVIDER_OPTIONS} disabled={previewBusy} />
                 <FormField label="来源地址" htmlFor="preview-source-url" required><Input id="preview-source-url" value={previewUrl} onChange={setPreviewUrl} placeholder="https://example.com/feed.xml" disabled={previewBusy} /></FormField>
-                <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5 text-xs leading-5 text-muted-foreground"><p className="font-medium text-foreground/85">风险提示</p><p>只允许公网 http(s) 或获准的样例；不绕过登录、付费墙或平台风控。仅许可原文链接的来源不会产出正文片段。</p></div>
               </div>
-              <FormField label="样例内容（可选；用于本地解析演示，不访问外网）" htmlFor="preview-source-sample"><Textarea id="preview-source-sample" rows={3} value={previewSample} onChange={(event) => setPreviewSample(event.target.value)} placeholder="粘贴 RSS XML 或 JSON 样例" disabled={previewBusy} /></FormField>
+              <FormField label="样例内容（可选）" htmlFor="preview-source-sample"><Textarea id="preview-source-sample" rows={3} value={previewSample} onChange={(event) => setPreviewSample(event.target.value)} placeholder="粘贴 RSS XML 或 JSON 样例" disabled={previewBusy} /></FormField>
               {previewProvider === "web_diff" ? <FormField label="对比基线（web_diff 可选）" htmlFor="preview-source-fallback"><Textarea id="preview-source-fallback" rows={2} value={previewFallback} onChange={(event) => setPreviewFallback(event.target.value)} disabled={previewBusy} /></FormField> : null}
               <div className="flex justify-end gap-2"><Button variant="secondary" size="sm" type="button" onClick={() => setMode("none")} disabled={previewBusy}>关闭</Button><Button type="submit" size="sm" disabled={previewBusy}>{previewBusy ? "正在试取…" : "试取预览"}</Button></div>
             </form>
@@ -254,12 +252,12 @@ export default function AdminSourcesPage() {
       {rowError ? <InlineAlert variant="danger" title="来源操作未完成">{rowError}</InlineAlert> : null}
       {backfillResult ? (
         <InlineAlert variant="success" title="历史回补已完成">
-          新增 {toText(backfillResult.summary.createdPosts ?? backfillResult.summary.created, "0")} 条，更新 {toText(backfillResult.summary.updatedRevisions ?? backfillResult.summary.updated, "0")} 条，跳过 {toText(backfillResult.summary.skipped, "0")} 条；已抑制通知投递（suppress_delivery），不触发外发。{toText(backfillResult.summary.outsideWindow, "0") !== "0" ? `窗口外 ${toText(backfillResult.summary.outsideWindow)} 条未纳入。` : ""}
+          新增 {toText(backfillResult.summary.createdPosts ?? backfillResult.summary.created, "0")} 条，更新 {toText(backfillResult.summary.updatedRevisions ?? backfillResult.summary.updated, "0")} 条，跳过 {toText(backfillResult.summary.skipped, "0")} 条。{toText(backfillResult.summary.outsideWindow, "0") !== "0" ? `窗口外 ${toText(backfillResult.summary.outsideWindow)} 条未纳入。` : ""}
         </InlineAlert>
       ) : null}
 
       {listQuery.loading && !listQuery.data ? <LoadingState label="正在读取来源…" rows={4} /> : listQuery.error && !listQuery.data ? <ErrorState error={listQuery.error} onRetry={listQuery.refresh} /> : sources.length === 0 ? (
-        <EmptyState icon={Rss} title="当前范围还没有来源" description="先添加一个允许采集的来源，或通过人工提交线索。" action={<Button size="sm" onClick={() => setMode("create")}>添加来源</Button>} />
+        <EmptyState icon={Rss} title="当前范围还没有来源"  action={<Button size="sm" onClick={() => setMode("create")}>添加来源</Button>} />
       ) : (
         <div className="space-y-3">
           {sources.map((source, index) => {
@@ -296,13 +294,12 @@ export default function AdminSourcesPage() {
                   {backfillId === id ? (
                     <form onSubmit={(event) => void submitBackfill(event, source)} className="space-y-3 rounded-xl border border-border bg-card/80 p-3.5">
                       <p className="text-sm font-semibold text-foreground">历史回补</p>
-                      <p className="rounded-lg border border-[color-mix(in_oklab,var(--warning)_25%,var(--border))] bg-[color-mix(in_oklab,var(--warning)_7%,var(--card))] px-3 py-2 text-xs leading-5 text-foreground/85">回补仅写入历史资料并标记 historical，统一设置 suppress_delivery=true，不会触发规则发送或外部通知。单次窗口最多 7 天、最多 100 条；超出窗口或上限的条目会被跳过。</p>
-                      <FormField label="回补样例（sample）" htmlFor={`backfill-sample-${id}`} required hint="按来源类型粘贴 RSS XML、JSON 或网页差异样例"><Textarea id={`backfill-sample-${id}`} rows={3} value={backfillSample} onChange={(event) => setBackfillSample(event.target.value)} placeholder="粘贴要回补的样例内容" disabled={busy} /></FormField>
+                      <FormField label="回补样例（sample）" htmlFor={`backfill-sample-${id}`} required><Textarea id={`backfill-sample-${id}`} rows={3} value={backfillSample} onChange={(event) => setBackfillSample(event.target.value)} placeholder="粘贴要回补的样例内容" disabled={busy} /></FormField>
                       <div className="grid max-w-md gap-3 sm:grid-cols-2">
                         <FormField label="历史窗口（1–7 天）" htmlFor={`backfill-days-${id}`}><Input id={`backfill-days-${id}`} type="number" value={backfillDays} onChange={setBackfillDays} disabled={busy} /></FormField>
                         <FormField label="单次上限（1–100 条）" htmlFor={`backfill-limit-${id}`}><Input id={`backfill-limit-${id}`} type="number" value={backfillLimit} onChange={setBackfillLimit} disabled={busy} /></FormField>
                       </div>
-                      <div className="flex justify-end gap-2"><Button variant="secondary" size="sm" type="button" onClick={() => setBackfillId(null)} disabled={busy}>取消</Button><Button type="submit" size="sm" disabled={busy}>{busy ? "正在回补…" : "确认回补（抑制外发）"}</Button></div>
+                      <div className="flex justify-end gap-2"><Button variant="secondary" size="sm" type="button" onClick={() => setBackfillId(null)} disabled={busy}>取消</Button><Button type="submit" size="sm" disabled={busy}>{busy ? "正在回补…" : "确认回补"}</Button></div>
                     </form>
                   ) : null}
                 </CardContent>

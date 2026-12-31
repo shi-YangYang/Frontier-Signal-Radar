@@ -77,10 +77,6 @@ export default function TrendsPage() {
     [ranked],
   );
   const gapRows = useMemo(() => rows.filter((row) => !trendSufficient(row)), [rows]);
-  const sampleRows = useMemo(
-    () => rows.filter((row) => trendSufficient(row) && trendStatus(row) === "insufficient"),
-    [rows],
-  );
 
   useEffect(() => {
     if (selectedId && rows.some((row, index) => trendId(row, index) === selectedId)) return;
@@ -191,7 +187,6 @@ export default function TrendsPage() {
       <PageHeader
         eyebrow="研究"
         title="趋势雷达"
-        description="按时间窗观察主题事件数量、独立出处与采集覆盖。变化率只描述观测变化，不代表预测。"
         actions={
           <>
             <div className="w-[120px]">
@@ -226,7 +221,7 @@ export default function TrendsPage() {
       {trendsQuery.loading && !trendsQuery.data ? <LoadingState label="正在读取趋势快照…" rows={5} /> : trendsQuery.error && !trendsQuery.data ? (
         <ErrorState error={trendsQuery.error} title="趋势雷达暂时无法加载" onRetry={trendsQuery.refresh} />
       ) : rows.length === 0 ? (
-        <EmptyState icon={TrendingUp} title="当前窗口暂无趋势数据" description="需要足够的事件与采集轮次才能计算趋势；可以切换更长时间窗，或等待下一次采集完成。" />
+        <EmptyState icon={TrendingUp} title="当前窗口暂无趋势数据"  />
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -237,15 +232,12 @@ export default function TrendsPage() {
           </div>
 
           {gapRows.length > 0 ? (
-            <InlineAlert variant="warning" title={`有 ${gapRows.length} 个主题覆盖率不足 80%`}>
-              覆盖率不足的主题不显示增幅排名，也不参与「加速」判断；请结合数据缺口说明查看原始事件。
-            </InlineAlert>
+            <InlineAlert variant="warning" title={`有 ${gapRows.length} 个主题覆盖率不足 80%`} />
           ) : null}
 
           <Card size="compact" className="gap-3">
             <CardHeader className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5">
               <CardTitle as="h2" className="text-base font-semibold">主题观察</CardTitle>
-              <span className="text-xs text-muted-foreground">点击主题查看贡献事件 · 数据仅描述已观察变化</span>
             </CardHeader>
             <CardContent className="space-y-2 px-4 sm:px-5">
               {ranked.map((row, index) => {
@@ -297,9 +289,6 @@ export default function TrendsPage() {
                   </button>
                 );
               })}
-              {sampleRows.length > 0 ? (
-                <p className="pt-1 text-xs leading-5 text-muted-foreground">样本不足的主题（上期事件少于 5 条）不展示变化率。</p>
-              ) : null}
             </CardContent>
           </Card>
 
@@ -316,13 +305,10 @@ export default function TrendsPage() {
                   height={300}
                   ariaLabel="各主题当期与上期事件数柱状图及覆盖率折线图"
                 />
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  图表仅展示覆盖率达标且有可比较增幅的主题；完整口径见下方数据表。数据为已观测变化，不是预测或成功概率。
-                </p>
               </CardContent>
             </Card>
           ) : (
-            <EmptyState title="当前覆盖率不足，暂不展示增幅排名" description="请先查看上方缺口说明，或等待来源采集恢复后重新计算。" />
+            <EmptyState title="当前覆盖率不足，暂不展示增幅排名"  />
           )}
 
           {selectedRow ? (
@@ -347,7 +333,7 @@ export default function TrendsPage() {
               ) : themeEventsQuery.error && !themeEventsQuery.data ? (
                 <ErrorState error={themeEventsQuery.error} compact onRetry={themeEventsQuery.refresh} />
               ) : themeEvents.length === 0 ? (
-                <EmptyState title="当前窗口没有可展示的贡献事件" description="事件可能尚未完成归并或核验，请切换窗口或稍后重试。" />
+                <EmptyState title="当前窗口没有可展示的贡献事件"  />
               ) : (
                 <div className="space-y-2.5">
                   {themeEvents.slice(0, 8).map((event) => <EventCard key={event.id} event={event} />)}

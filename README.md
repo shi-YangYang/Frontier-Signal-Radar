@@ -1,9 +1,9 @@
-# Frontier-Signal-Radar
+# Frontier Signal Radar
 
 **English** | [简体中文](README.zh-CN.md)
 
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="Frontier-Signal-Radar — self-hosted AI frontier intelligence platform" width="100%">
+  <img src="docs/assets/banner.svg" alt="Frontier Signal Radar — self-hosted AI frontier intelligence platform" width="100%">
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
   <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-444444.svg" alt="CI: GitHub Actions workflow"></a>
 </p>
 
-Frontier-Signal-Radar (FSR) is a self-hosted AI frontier intelligence platform. It turns signals from feeds, APIs, public pages and human submissions into events with versioned evidence, helping teams answer four questions quickly: **what changed today, what is the evidence, how does it affect our work, and who is following up?**
+Frontier Signal Radar (FSR) is a self-hosted AI frontier intelligence platform. It turns signals from feeds, APIs, public pages and human submissions into events with versioned evidence, helping teams answer four questions quickly: **what changed today, what is the evidence, how does it affect our work, and who is following up?**
 
 It is built for teams and researchers who want control over their deployment and data. The frontend uses Next.js + React + beui, the backend uses FastAPI + SQLAlchemy, and the production stack runs PostgreSQL 16, Redis 7, Celery worker/beat and Nginx. External models, notification channels and enterprise SSO are optional integrations; when they are not configured, the UI says so and the local workflow remains usable.
 

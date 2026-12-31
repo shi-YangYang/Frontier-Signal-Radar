@@ -198,7 +198,7 @@ def _auth_headers(provider: str, secret: str, session_id: Optional[str]) -> Dict
         headers["User-Agent"] = "opencode/1.0"
         headers["x-opencode-session"] = session_id or str(uuid.uuid4())
     else:
-        headers["User-Agent"] = "Frontier-Signal-Radar/0.1"
+        headers["User-Agent"] = "Frontier Signal Radar/0.1"
     return headers
 
 

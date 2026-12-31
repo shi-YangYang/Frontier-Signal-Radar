@@ -56,7 +56,7 @@ export function FactsCard({
       <CardContent className="space-y-4 px-4 sm:px-5">
         {facts.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border bg-background/60 px-4 py-5 text-sm leading-6 text-muted-foreground">
-            暂无可展示的事实条目。可以查看下方全部来源，或等待内容复核完成。
+            暂无可展示的事实条目。
           </p>
         ) : (
           <ol className="space-y-2.5">

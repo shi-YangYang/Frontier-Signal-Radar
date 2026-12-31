@@ -13,7 +13,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="FSR_", env_file=".env", extra="ignore")
 
-    app_name: str = "Frontier-Signal-Radar"
+    app_name: str = "Frontier Signal Radar"
     env: str = "development"
     api_prefix: str = "/api/v1"
     database_url: str = "sqlite:///./data/fsr.sqlite3"

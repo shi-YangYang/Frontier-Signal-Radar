@@ -502,7 +502,6 @@ export default function FeedPage() {
       <PageHeader
         eyebrow="信息流"
         title="动态"
-        description="按事件查看经过归并与核验的变化，或切回原始资讯查看来源原文。"
         actions={
           <Button
             variant="secondary"
@@ -615,12 +614,6 @@ export default function FeedPage() {
         </div>
       </Toolbar>
 
-      {tab === "posts" ? (
-        <p className="text-xs leading-5 text-muted-foreground">
-          原始资讯按来源发布时间展示，可按四个内容频道筛选；默认只启用人工精选来源，宽泛聚合、招聘、通稿与未筛选全量 feed 需管理员显式导入。
-        </p>
-      ) : null}
-
       {pendingNew && pendingCount > 0 ? (
         <div className="sticky top-[72px] z-20 flex justify-center">
           <button
@@ -649,11 +642,6 @@ export default function FeedPage() {
         <EmptyState
           icon={tab === "events" ? Newspaper : FileText}
           title={tab === "events" ? "当前条件没有匹配的事件" : "当前条件没有原始资讯"}
-          description={
-            filtersActive
-              ? "可以清除筛选，查看全部动态。"
-              : "当前范围暂时没有新内容，稍后回来查看。"
-          }
           action={
             filtersActive ? (
               <Button variant="secondary" size="sm" onClick={resetFilters}>

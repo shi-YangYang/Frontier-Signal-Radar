@@ -336,7 +336,7 @@ function FullPageLoading({ label }: { label: string }) {
           <BrandMark size={44} />
         </div>
         <div>
-          <p className="text-sm font-semibold text-foreground">前沿雷达</p>
+          <p className="text-sm font-semibold text-foreground">Frontier Signal Radar</p>
           <p className="mt-1 text-xs text-muted-foreground">{label}</p>
         </div>
       </div>
@@ -401,7 +401,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Desktop sidebar — 224px */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[224px] flex-col border-r border-border/80 bg-card/75 backdrop-blur-xl md:flex">
         <div className="flex h-16 shrink-0 items-center border-b border-border/70 px-5">
-          <Link href="/today" className="rounded-lg" aria-label="前沿雷达 今日">
+          <Link href="/today" className="rounded-lg" aria-label="Frontier Signal Radar">
             <BrandWordmark />
           </Link>
         </div>
@@ -424,10 +424,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               </p>
             </div>
           </div>
-          <p className="mt-1 px-2 text-[11px] leading-4 text-muted-foreground/80">
-            按 <span className="keycap">/</span> 搜索 · <span className="keycap">J</span>
-            <span className="keycap">K</span> 切换
-          </p>
         </div>
       </aside>
 

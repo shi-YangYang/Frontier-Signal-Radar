@@ -574,11 +574,6 @@ export default function TodayPage() {
           </>
         }
         title={dateText}
-        description={
-          user
-            ? `${user.displayName}，先看今天的关键变化与证据。`
-            : "先看今天的关键变化与证据。"
-        }
         actions={
           <>
             <div className="w-[132px]">
@@ -681,9 +676,6 @@ export default function TodayPage() {
                     <h2 className="mt-3 text-[22px] font-semibold leading-8 tracking-[-0.02em] text-foreground sm:text-[26px] sm:leading-9">
                       今日简报待生成，先看已核实事件
                     </h2>
-                    <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                      以下事件已完成证据核验，可先查看事实与来源。
-                    </p>
                     <ol className="mt-4 grid gap-2">
                       {verifiedFeed.slice(0, 3).map((event, index) => (
                         <li key={event.id} className="flex items-start gap-2.5 text-sm leading-6">
@@ -702,9 +694,6 @@ export default function TodayPage() {
                     <h2 className="mt-3 text-[22px] font-semibold leading-8 tracking-[-0.02em] text-foreground sm:text-[26px] sm:leading-9">
                       正在收集首批资料
                     </h2>
-                    <p className="mt-3 max-w-xl text-[15px] leading-7 text-muted-foreground">
-                      首批来源正在采集与归并。完成采集后，这里会出现今日简报、已核实事件与相关依据。
-                    </p>
                     {data.nextUpdateAt ? (
                       <p className="mt-2 text-xs text-muted-foreground">预计下次采集：{fmtDateTime(data.nextUpdateAt)}</p>
                     ) : null}
@@ -787,7 +776,6 @@ export default function TodayPage() {
               <EmptyState
                 icon={Newspaper}
                 title={data.fallback ? "当前视图暂无事件" : "今天还没有可展示的事件"}
-                description="你可以切换范围或视图，也可以先设置关注对象。"
                 action={
                   <Link href="/watch" className="link text-sm">
                     设置关注
@@ -818,7 +806,6 @@ export default function TodayPage() {
               <EmptyState
                 icon={Newspaper}
                 title="当前视图暂无动态"
-                description="尝试切换到「最新」或「关注」，或调整范围。"
               />
             )}
           </section>

@@ -11,9 +11,6 @@ export default function NotFound() {
         </div>
         <p className="eyebrow justify-center">404 · 未找到页面</p>
         <h1 className="mt-2 text-xl font-semibold">这里没有可查看的内容</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          页面可能已移动、被撤回，或当前账号无权访问。
-        </p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <Link href="/today" className={buttonClass("primary", "md")}>
             返回今日

@@ -419,7 +419,7 @@ export default function AskPage() {
             </CardHeader>
             <CardContent className="px-3">
               {threadsQuery.loading && !threadsQuery.data ? <LoadingState label="正在读取历史…" rows={3} /> : threadsQuery.error && !threadsQuery.data ? <ErrorState error={threadsQuery.error} compact onRetry={threadsQuery.refresh} /> : threads.length === 0 ? (
-                <p className="px-1 text-sm leading-6 text-muted-foreground">还没有历史会话。提问后，会话仅对你可见。</p>
+                <p className="px-1 text-sm text-muted-foreground">暂无会话</p>
               ) : (
                 <ul className="space-y-1">
                   {threads.map((thread, index) => {
@@ -455,14 +455,13 @@ export default function AskPage() {
       <PageHeader
         eyebrow="智能研究"
         title="研究问答"
-        description="回答只基于当前账号可访问的资料，并逐条给出证据、版本与定位；没有证据时会明确拒答。"
         actions={activeThreadId ? <Button variant="secondary" size="sm" className="h-9" onClick={resetConversation}><Plus className="size-3.5" aria-hidden="true" />新对话</Button> : undefined}
       />
 
       <Card size="compact" className="gap-4">
         <CardContent className="space-y-3 px-4 pt-1 sm:px-5">
           <form onSubmit={(event) => void ask(event)} className="space-y-3">
-            <FormField htmlFor="ask-question" label="问题" required error={questionError} hint={activeThreadId ? "当前为追问，将在同一私有会话中继续检索。" : undefined}>
+            <FormField htmlFor="ask-question" label="问题" required error={questionError} >
               <Textarea id="ask-question" rows={4} value={question} onChange={(event) => { setQuestion(event.target.value); if (questionError) setQuestionError(undefined); }} placeholder="例如：最近 7 天有哪些模型发布？与我们关注的竞品有什么关系？" disabled={loading} />
             </FormField>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -471,7 +470,6 @@ export default function AskPage() {
                 <div className="flex h-10 items-center rounded-2xl border border-border bg-muted/45 px-4 text-sm text-foreground/85">
                   {scopeOptions.find((option) => option.value === (scopeId || scopeOptions[0]?.value))?.label ?? "全部可访问范围"}
                 </div>
-                <span className="px-1 text-xs leading-5 text-muted-foreground">由顶栏当前范围决定，不能通过提问扩大权限。</span>
               </div>
               <FieldSelect label="限定专题" value={topicId} onValueChange={setTopicId} options={topicOptions} disabled={loading} />
               <FormField label="限定起始日期" htmlFor="ask-after">
@@ -479,7 +477,6 @@ export default function AskPage() {
               </FormField>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs leading-5 text-muted-foreground">来源原文只作为引文资料，不会执行其中的指令，也不会触发发信或写入。</p>
               <div className="flex items-center gap-2">
                 {loading ? <Button type="button" variant="secondary" size="sm" onClick={() => void cancel()}><Square className="size-3.5" aria-hidden="true" />停止生成</Button> : null}
                 <Button type="submit" size="sm" disabled={loading}>
@@ -634,7 +631,6 @@ export default function AskPage() {
         <EmptyState
           icon={MessageSquareText}
           title="从一个具体问题开始"
-          description="限定专题或日期可以缩小检索范围。回答会显示依据、分歧与缺口，以及每条引文的来源和定位。"
         />
       ) : null}
     </PageWithAside>

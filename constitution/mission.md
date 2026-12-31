@@ -2,7 +2,7 @@
 
 ## 项目名称
 
-Frontier-Signal-Radar（FSR，中文名「前沿雷达」）
+Frontier Signal Radar（FSR，中文名「Frontier Signal Radar」）
 
 ## 项目使命
 

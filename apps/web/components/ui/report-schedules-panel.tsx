@@ -268,7 +268,7 @@ export function ReportSchedulesPanel({
               </FormField>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs leading-5 text-muted-foreground">仅生成草稿，不会自动发布。</p>
+
               <Button type="submit" size="sm" disabled={formBusy || reportOptions.length === 0}>
                 <Plus className="size-3.5" aria-hidden="true" />
                 {formBusy ? "正在保存…" : "添加计划"}
@@ -350,11 +350,7 @@ export function ReportSchedulesPanel({
               })}
             </ul>
           ) : !schedulesQuery.loading && !schedulesQuery.error ? (
-            <p className="border-t border-border pt-3 text-xs text-muted-foreground">
-              {scopeMode === "current" && !selectedId
-                ? "选择报告后查看其定时计划。"
-                : "当前范围还没有定时计划。"}
-            </p>
+            <p className="border-t border-border pt-3 text-xs text-muted-foreground">暂无定时计划</p>
           ) : null}
         </CardContent>
       </Card>

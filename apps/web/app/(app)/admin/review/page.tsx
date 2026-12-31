@@ -113,7 +113,6 @@ export default function AdminReviewPage() {
       <PageHeader
         eyebrow="管理端"
         title="内容治理"
-        description="对照证据与差异处理待审纠错、合并、画像与报告审批。裁决会记录操作者、理由与前后快照。"
         actions={<Button variant="secondary" size="sm" className="h-9" onClick={() => void refreshAll()} disabled={listQuery.loading}><RefreshCw className="size-3.5" aria-hidden="true" />刷新</Button>}
       />
 
@@ -127,11 +126,6 @@ export default function AdminReviewPage() {
         <EmptyState
           icon={ShieldCheck}
           title={status === "pending" ? "当前没有待审事项" : "当前筛选没有审核记录"}
-          description={
-            status === "pending"
-              ? "新的纠错、合并、画像或报告审批会出现在这里。"
-              : "可以切换类型或状态查看其他审核记录。"
-          }
           action={
             status !== "pending" ? (
               <Button variant="secondary" size="sm" onClick={() => { setKind("all"); setStatus("all"); }}>
@@ -194,7 +188,7 @@ export default function AdminReviewPage() {
                 </div>
 
                 <Card size="compact" className="gap-3">
-                  <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">裁决</CardTitle><p className="text-xs leading-5 text-muted-foreground">通过或退回都会记录理由；退回必填理由。提交人不能裁决自己创建的审核。</p></CardHeader>
+                  <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">裁决</CardTitle></CardHeader>
                   <CardContent className="space-y-3 px-4 sm:px-5">
                     {decisionError ? <InlineAlert variant="danger" title={decisionError.status === 403 ? "当前账号无权裁决" : decisionError.status === 409 ? "该审核已处理" : "裁决未完成"}>{decisionError.status === 403 ? decisionError.message || "需要同范围审核权限，且不能裁决自己创建的审核。" : decisionError.message || "请检查理由后重试。"}</InlineAlert> : null}
                     {toText(selected.status) === "pending" ? (
@@ -209,7 +203,7 @@ export default function AdminReviewPage() {
                   </CardContent>
                 </Card>
               </div>
-            ) : <p className="rounded-2xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">从左侧选择一项审核查看证据与差异。</p>}
+            ) : <p className="rounded-2xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">请选择一项审核。</p>}
           </section>
         </div>
       )}

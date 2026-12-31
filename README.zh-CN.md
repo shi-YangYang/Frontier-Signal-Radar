@@ -1,9 +1,9 @@
-# Frontier-Signal-Radar
+# Frontier Signal Radar
 
 [English](README.md) | **简体中文**
 
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="Frontier-Signal-Radar——可自托管的 AI 前沿情报平台" width="100%">
+  <img src="docs/assets/banner.svg" alt="Frontier Signal Radar——可自托管的 AI 前沿情报平台" width="100%">
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
   <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-444444.svg" alt="持续集成：GitHub Actions 工作流"></a>
 </p>
 
-Frontier-Signal-Radar（FSR，前沿雷达）是一个可自托管的 AI 前沿情报平台。它把 RSS/API、公开页面和人工提交的信号整理为带版本化证据的事件，帮助团队快速回答：**今天发生了什么、依据是什么、对业务有什么影响、谁在跟进？**
+Frontier Signal Radar（FSR）是一个可自托管的 AI 前沿情报平台。它把 RSS/API、公开页面和人工提交的信号整理为带版本化证据的事件，帮助团队快速回答：**今天发生了什么、依据是什么、对业务有什么影响、谁在跟进？**
 
 平台面向希望掌控部署与数据的团队和研究者，前端使用 Next.js + React + beui，后端使用 FastAPI + SQLAlchemy，生产栈由 PostgreSQL 16、Redis 7、Celery worker/beat 与 Nginx 组成。外部模型、通知渠道和企业 SSO 都是可选集成；未配置时界面会明确说明不可用，本地工作流仍可使用。
 

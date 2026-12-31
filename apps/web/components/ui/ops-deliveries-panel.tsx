@@ -132,7 +132,6 @@ export function OpsDeliveriesPanel({
         <EmptyState
           icon={Inbox}
           title="暂无异常投递"
-          description="失败、等待重试、死信或结果未知的投递会出现在这里。"
         />
       ) : deliveriesQuery.data && filtered.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">

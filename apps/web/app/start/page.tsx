@@ -20,7 +20,6 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
   Switch,
@@ -47,9 +46,9 @@ import {
 } from "@/lib/normalize";
 
 const STEPS = [
-  { title: "关注专题", caption: "决定优先阅读什么", icon: ListChecks },
-  { title: "来源与通知", caption: "选择信息范围与接收方式", icon: Layers3 },
-  { title: "预览并完成", caption: "确认设置后再开始", icon: CheckCircle2 },
+  { title: "关注专题", icon: ListChecks },
+  { title: "来源与通知", icon: Layers3 },
+  { title: "预览并完成", icon: CheckCircle2 },
 ];
 
 const LANGUAGES = [
@@ -156,7 +155,7 @@ export default function StartPage() {
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 backdrop-blur-xl">
         <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link href="/today" aria-label="前沿雷达">
+          <Link href="/today" aria-label="Frontier Signal Radar">
             <BrandWordmark compact />
           </Link>
           <div className="flex items-center gap-1.5">
@@ -173,14 +172,10 @@ export default function StartPage() {
       </header>
 
       <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
-        <div className="mb-7 max-w-2xl">
-          <p className="eyebrow">新手引导</p>
-          <h1 className="mt-2 text-[26px] font-semibold leading-9 tracking-[-0.02em]">
-            让雷达先对准你关心的方向
+        <div className="mb-6">
+          <h1 className="text-[24px] font-semibold leading-8 tracking-[-0.02em]">
+            初始设置
           </h1>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            三步完成初始设置，后续可以随时在关注与个人中心调整。
-          </p>
         </div>
 
         <ol className="mb-6 grid gap-2 sm:grid-cols-3" aria-label="引导步骤">
@@ -214,10 +209,7 @@ export default function StartPage() {
                       <Icon className="size-4" aria-hidden="true" />
                     )}
                   </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-foreground">{item.title}</span>
-                    <span className="block text-xs text-muted-foreground">{item.caption}</span>
-                  </span>
+                  <span className="block min-w-0 text-sm font-semibold text-foreground">{item.title}</span>
                 </button>
               </li>
             );
@@ -235,21 +227,14 @@ export default function StartPage() {
             <>
               <CardHeader className="px-5 sm:px-6">
                 <CardTitle as="h2">选择你关注的专题</CardTitle>
-                <CardDescription>
-                  专题会进入你的动态与研究线索，可多选；不选也可以继续。
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 px-5 sm:px-6">
                 {topicsQuery.loading ? (
                   <LoadingState label="正在读取专题…" rows={3} />
                 ) : topicsQuery.error ? (
-                  <InlineAlert variant="warning" title="专题暂时无法加载">
-                    可以跳过此步，稍后在团队空间或专题页关注。
-                  </InlineAlert>
+                  <InlineAlert variant="warning" title="专题暂时无法加载" />
                 ) : topics.length === 0 ? (
-                  <InlineAlert variant="info" title="当前范围还没有可选专题">
-                    你可以稍后在团队空间创建专题，或直接进入今日工作台。
-                  </InlineAlert>
+                  <InlineAlert variant="info" title="当前范围还没有可选专题" />
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2">
                     {topics.map((topic, index) => {
@@ -285,9 +270,6 @@ export default function StartPage() {
             <>
               <CardHeader className="px-5 sm:px-6">
                 <CardTitle as="h2">来源范围与通知偏好</CardTitle>
-                <CardDescription>
-                  来源分组决定从哪里发现信号；通知开关只保存偏好，不会触发外发。
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-5 px-5 sm:px-6">
                 <div className="space-y-2.5">
@@ -295,12 +277,10 @@ export default function StartPage() {
                   {packsQuery.loading ? (
                     <LoadingState label="正在读取来源分组…" rows={2} />
                   ) : packsQuery.error ? (
-                    <InlineAlert variant="info" title="来源分组暂不可用">
-                      这不影响完成引导，稍后可在关注页查看可用来源。
-                    </InlineAlert>
+                    <InlineAlert variant="info" title="来源分组暂不可用" />
                   ) : packs.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-border bg-background/60 px-3.5 py-3 text-sm text-muted-foreground">
-                      当前范围还没有来源分组，可稍后在关注页配置。
+                      当前范围还没有来源分组
                     </p>
                   ) : (
                     <div className="grid gap-2 sm:grid-cols-2">
@@ -351,9 +331,6 @@ export default function StartPage() {
                         <BellRing className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                         <div>
                           <p className="text-sm font-medium text-foreground">接收站内通知</p>
-                          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                            新匹配内容进入通知中心；不自动开启外部渠道。
-                          </p>
                         </div>
                       </div>
                       <Switch
@@ -372,9 +349,6 @@ export default function StartPage() {
             <>
               <CardHeader className="px-5 sm:px-6">
                 <CardTitle as="h2">确认设置</CardTitle>
-                <CardDescription>
-                  完成设置后只会保存关注偏好与通知开关，不会发送任何外部消息。
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-5 px-5 sm:px-6">
                 <div className="grid gap-3 sm:grid-cols-3">
@@ -401,11 +375,11 @@ export default function StartPage() {
                     <LoadingState label="正在读取近期内容…" rows={2} />
                   ) : previewQuery.error ? (
                     <p className="rounded-xl border border-dashed border-border px-3.5 py-3 text-sm text-muted-foreground">
-                      预览暂时无法加载，完成设置后可在今日工作台查看。
+                      预览暂不可用
                     </p>
                   ) : previewEvents.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-border px-3.5 py-3 text-sm leading-6 text-muted-foreground">
-                      当前范围正在收集首批资料。完成设置后，新事件会出现在今日与动态。
+                      暂无内容
                     </p>
                   ) : (
                     <ul className="space-y-2">
@@ -443,9 +417,6 @@ export default function StartPage() {
             上一步
           </Button>
           <div className="flex items-center gap-2">
-            <span className="mr-1 text-xs text-muted-foreground">
-              第 {step + 1} / {STEPS.length} 步
-            </span>
             {step < STEPS.length - 1 ? (
               <Button onClick={() => setStep((value) => Math.min(STEPS.length - 1, value + 1))}>
                 下一步

@@ -99,9 +99,6 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
               <Library className="size-4 text-[var(--primary)]" aria-hidden="true" />
               来源目录
             </CardTitle>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              按四类频道筛选并导入订阅源/API。默认仅启用官方一手、精选合集与垂直专业来源；聚合搜索、宽泛全量 feed、招聘与通稿需显式启用。导入只写入来源配置，不触发抓取。
-            </p>
           </div>
           <span className="chip num">{optionalNumber(root.catalogTotal) ?? items.length} 个来源 · {optionalNumber(root.defaultTotal) ?? 0} 个默认精选</span>
         </div>
@@ -111,7 +108,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
         {result ? (
           <InlineAlert variant="success" title="来源目录已导入">
             新增 {toNumber(result.imported)} 个，跳过 {toNumber(result.skipped)} 个已存在来源。
-            {toNumber(result.pausedByQuality) > 0 ? ` 已暂停 ${toNumber(result.pausedByQuality)} 个旧目录中的宽泛/聚合来源，需显式启用。` : ""}
+            {toNumber(result.pausedByQuality) > 0 ? ` 已暂停 ${toNumber(result.pausedByQuality)} 个旧来源。` : ""}
             {allowlistHosts.length > 0 ? (
               <span className="mt-1 block break-all font-mono text-[11px] leading-5">
                 出站白名单参考：FSR_ALLOWED_OUTBOUND_HOSTS={allowlistHosts.join(",")}
@@ -143,7 +140,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
         {catalogQuery.loading && !catalogQuery.data ? <LoadingState label="正在读取来源目录…" rows={2} /> : catalogQuery.error && !catalogQuery.data ? (
           <ErrorState error={catalogQuery.error} title="来源目录暂时无法加载" onRetry={catalogQuery.refresh} />
         ) : filtered.length === 0 ? (
-          <EmptyState icon={Library} title="当前条件没有匹配来源" description="切换频道、清空搜索词，或只需导入默认可用来源。" action={<Button variant="secondary" size="sm" onClick={() => { setChannel("all"); setKeyword(""); }}>清除筛选</Button>} />
+          <EmptyState icon={Library} title="当前条件没有匹配来源"  action={<Button variant="secondary" size="sm" onClick={() => { setChannel("all"); setKeyword(""); }}>清除筛选</Button>} />
         ) : (
           <div className="max-h-[360px] space-y-2 overflow-y-auto pr-1">
             {filtered.map((item, index) => {

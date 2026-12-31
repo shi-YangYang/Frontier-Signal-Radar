@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
-import { Bookmark, Clock3, Folder, History, LockKeyhole, Save, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Bookmark, Clock3, Folder, History, Save, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useSession } from "@/components/providers";
 import { Card, CardContent, CardHeader, CardTitle, Switch, Tabs, TabsList, TabsTrigger, toast } from "@/components/ui/beui";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
-import { EmptyState, ErrorState, InlineAlert, LoadingState, StatusBadge } from "@/components/ui/feedback";
+import { EmptyState, ErrorState, InlineAlert, LoadingState } from "@/components/ui/feedback";
 import { FieldSelect, FormField, Input, Textarea } from "@/components/ui/form";
 import { PageHeader, PageStack } from "@/components/ui/page";
 import { del, patch, post, toApiError } from "@/lib/api";
@@ -195,10 +195,10 @@ export default function MePage() {
     return "/feed";
   };
 
-  const renderItems = (collection: AnyRecord, emptyTitle: string, emptyDescription: string) => {
+  const renderItems = (collection: AnyRecord, emptyTitle: string) => {
     const id = toText(collection.id);
     const items = itemsOf(collection);
-    if (items.length === 0) return <EmptyState icon={Bookmark} title={emptyTitle} description={emptyDescription} action={<Link href="/feed" className="link text-sm">去动态看看</Link>} />;
+    if (items.length === 0) return <EmptyState icon={Bookmark} title={emptyTitle}  action={<Link href="/feed" className="link text-sm">去动态看看</Link>} />;
     return (
       <div className="grid gap-2.5 lg:grid-cols-2">
         {items.map((item, index) => {
@@ -225,7 +225,6 @@ export default function MePage() {
       <PageHeader
         eyebrow="个人中心"
         title={user?.displayName ?? "我的"}
-        description={user?.email ? `${user.email} · 收藏、历史与外观偏好仅对你可见。` : "收藏、历史与外观偏好仅对你可见。"}
         meta={<><span>范围 {scopes.find((scope) => scope.id === scopeId)?.name ?? "未选择"}</span><span>{preferences.onboardingDone || preferences.onboarding_done ? "已完成新手引导" : "尚未完成新手引导"}</span><Link href="/start" className="link">重新设置关注</Link></>}
       />
 
@@ -242,7 +241,7 @@ export default function MePage() {
       {tab === "preferences" ? (
         <>
           <Card size="compact" className="gap-4">
-            <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">偏好、外观与静默时段</CardTitle><p className="text-xs leading-5 text-muted-foreground">外观与密度即时应用；其余偏好保存后生效。</p></CardHeader>
+            <CardHeader className="px-4 sm:px-5"><CardTitle as="h2" className="text-base font-semibold">偏好、外观与静默时段</CardTitle></CardHeader>
             <CardContent className="px-4 sm:px-5">
               <form onSubmit={savePreferences} className="space-y-4">
                 {saveError ? <InlineAlert variant="danger" title="偏好未保存">{saveError}</InlineAlert> : null}
@@ -255,7 +254,7 @@ export default function MePage() {
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <FieldSelect label="摘要方式" value={digestMode} onValueChange={setDigestMode} options={DIGEST_OPTIONS} disabled={saving} />
                   <div className="rounded-xl border border-border bg-background/55 px-3.5 py-2.5">
-                    <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-medium text-foreground">静默时段</p><p className="mt-0.5 text-xs text-muted-foreground">静默期间命中会延后合并，不丢失。</p></div><Switch checked={quietEnabled} onCheckedChange={setQuietEnabled} ariaLabel="启用静默时段" disabled={saving} /></div>
+                    <div className="flex items-center justify-between gap-3"><p className="text-sm font-medium text-foreground">静默时段</p><Switch checked={quietEnabled} onCheckedChange={setQuietEnabled} ariaLabel="启用静默时段" disabled={saving} /></div>
                     {quietEnabled ? <div className="mt-2 grid grid-cols-2 gap-2"><FormField label="开始" htmlFor="me-quiet-start"><input id="me-quiet-start" type="time" className="native-field" value={quietStart} onChange={(event) => setQuietStart(event.target.value)} disabled={saving} /></FormField><FormField label="结束" htmlFor="me-quiet-end"><input id="me-quiet-end" type="time" className="native-field" value={quietEnd} onChange={(event) => setQuietEnd(event.target.value)} disabled={saving} /></FormField></div> : null}
                   </div>
                 </div>
@@ -264,14 +263,6 @@ export default function MePage() {
             </CardContent>
           </Card>
 
-          <Card size="compact" className="gap-3">
-            <CardHeader className="flex-row items-center gap-2 px-4 sm:px-5"><LockKeyhole className="size-4 text-muted-foreground" aria-hidden="true" /><CardTitle as="h2" className="text-sm font-semibold">渠道绑定与投递</CardTitle><StatusBadge tone="neutral" label="受策略限制" showIcon={false} className="ml-auto" /></CardHeader>
-            <CardContent className="space-y-2 px-4 text-sm leading-6 text-muted-foreground sm:px-5">
-              <p>站内通知始终可用；外部渠道（飞书、企业微信、钉钉、邮件等）由管理员配置凭据并完成审批后，才会成为可选通知目标。</p>
-              <p>当前页面不提供自行绑定、测试发送或绕过审批的操作。需要启用外部渠道或解除绑定，请联系系统管理员。</p>
-              <p>如果最近通知延迟或失败，可在 <Link href="/inbox" className="link">通知中心</Link> 查看延迟与投递异常原因。</p>
-            </CardContent>
-          </Card>
         </>
       ) : null}
 
@@ -286,14 +277,14 @@ export default function MePage() {
               </form>
             </CardContent>
           </Card>
-          {collections.length === 0 ? <EmptyState icon={Bookmark} title="还没有收藏夹" description="在动态或事件详情点击收藏，会自动创建「收藏」收藏夹；也可以在上方新建。" /> : (
+          {collections.length === 0 ? <EmptyState icon={Bookmark} title="还没有收藏夹"  /> : (
             <div className="space-y-5">
               {collections.map((collection, index) => {
                 const id = toText(collection.id, `collection-${index}`);
                 return (
                   <section key={id} className="space-y-2.5" aria-label={collectionName(collection)}>
                     <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-base font-semibold text-foreground">{collectionName(collection)}</h2><span className="num text-xs text-muted-foreground">{itemsOf(collection).length} 项</span></div>
-                    {renderItems(collection, "收藏夹还是空的", "在动态或事件详情点击收藏按钮，把重要事件放进这里。")}
+                    {renderItems(collection, "收藏夹还是空的")}
                   </section>
                 );
               })}
@@ -303,13 +294,12 @@ export default function MePage() {
       ) : null}
 
       {tab === "later" ? (
-        laterCollection ? <>{renderItems(laterCollection, "稍后读还是空的", "在动态或事件详情点击「稍后读」，把内容留到方便时再看。")}</> : <EmptyState icon={Clock3} title="还没有稍后读列表" description="在动态或事件详情点击「稍后读」后，会自动创建名为「稍后读」的收藏夹。" action={<Link href="/feed" className="link text-sm">去动态看看</Link>} />
+        laterCollection ? <>{renderItems(laterCollection, "稍后读还是空的")}</> : <EmptyState icon={Clock3} title="还没有稍后读列表"  action={<Link href="/feed" className="link text-sm">去动态看看</Link>} />
       ) : null}
 
       {tab === "history" ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs leading-5 text-muted-foreground">最近浏览记录仅对你可见，可随时清空。</p>
             <Button
               variant="secondary"
               size="sm"
@@ -324,7 +314,7 @@ export default function MePage() {
             </Button>
           </div>
           {historyError ? <InlineAlert variant="danger" title="浏览历史未清空">{historyError}</InlineAlert> : null}
-          {historyQuery.loading && !historyQuery.data ? <LoadingState label="正在读取浏览历史…" rows={4} /> : historyQuery.error && !historyQuery.data ? <ErrorState error={historyQuery.error} onRetry={historyQuery.refresh} /> : history.length === 0 ? <EmptyState icon={History} title="还没有浏览历史" description="打开事件详情并停留后，会记录已读版本，方便你回来继续查看。" action={<Link href="/feed" className="link text-sm">去动态看看</Link>} /> : (
+          {historyQuery.loading && !historyQuery.data ? <LoadingState label="正在读取浏览历史…" rows={4} /> : historyQuery.error && !historyQuery.data ? <ErrorState error={historyQuery.error} onRetry={historyQuery.refresh} /> : history.length === 0 ? <EmptyState icon={History} title="还没有浏览历史"  action={<Link href="/feed" className="link text-sm">去动态看看</Link>} /> : (
             <Card size="compact" className="gap-0 py-1">
               <CardContent className="divide-y divide-border px-4 sm:px-5">
                 {history.map((entry, index) => {
@@ -344,7 +334,7 @@ export default function MePage() {
       ) : null}
 
       {tab === "views" ? (
-        views.length === 0 ? <EmptyState icon={Save} title="还没有保存视图" description="在搜索或趋势页面保存条件后，可从这里快速回到同一研究视图。" action={<Link href="/search" className="link text-sm">去搜索</Link>} /> : (
+        views.length === 0 ? <EmptyState icon={Save} title="还没有保存视图"  action={<Link href="/search" className="link text-sm">去搜索</Link>} /> : (
           <div className="grid gap-2.5 lg:grid-cols-2">
             {views.map((view, index) => {
               const id = toText(view.id, `view-${index}`);

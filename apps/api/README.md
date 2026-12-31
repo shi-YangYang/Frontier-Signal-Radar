@@ -1,4 +1,4 @@
-# FSR API（Frontier-Signal-Radar 后端）
+# FSR API（Frontier Signal Radar 后端）
 
 FastAPI + SQLAlchemy 2 + Alembic 后端，生产使用 PostgreSQL 16 + Redis/Celery，测试与轻量本地运行使用 SQLite。所有接口前缀 `/api/v1`，OpenAPI 位于 `/api/v1/openapi.json`，Swagger 位于 `/api/v1/docs`。
 

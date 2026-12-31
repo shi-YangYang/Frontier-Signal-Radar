@@ -155,7 +155,6 @@ export default function CompetitorsPage() {
       <PageHeader
         eyebrow="市场研究"
         title="竞品监控"
-        description="跟踪公司与产品的公开变化；价格、规格与范围缺失时标为未知，口径不一致时标为不可比。"
         actions={
           <Button size="sm" className="h-9" onClick={() => setShowForm((item) => !item)}>
             <Plus className="size-3.5" aria-hidden="true" />
@@ -195,7 +194,7 @@ export default function CompetitorsPage() {
       />
 
       {monitorsQuery.loading && !monitorsQuery.data ? <LoadingState label="正在读取监控列表…" rows={4} /> : monitorsQuery.error && !monitorsQuery.data ? <ErrorState error={monitorsQuery.error} onRetry={monitorsQuery.refresh} /> : monitors.length === 0 ? (
-        <EmptyState icon={Crosshair} title="当前范围还没有竞品监控" description="新建监控后，可以登记产品、价格或研究观察，并查看每次变化的口径与可比性。" action={<Button size="sm" onClick={() => setShowForm(true)}>新建监控</Button>} />
+        <EmptyState icon={Crosshair} title="当前范围还没有竞品监控"  action={<Button size="sm" onClick={() => setShowForm(true)}>新建监控</Button>} />
       ) : (
         <div className="space-y-3">
           {monitors.map((monitor, index) => {
@@ -322,9 +321,6 @@ export default function CompetitorsPage() {
           })}
         </div>
       )}
-      <p className="text-xs leading-5 text-muted-foreground">
-        不同币种、计量单位、区域或计费周期的数值不会自动换算；缺失值保持为空并显示「未知」。
-      </p>
     </PageStack>
   );
 }

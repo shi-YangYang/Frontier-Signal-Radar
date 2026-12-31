@@ -235,7 +235,7 @@ def create_app() -> FastAPI:
     prefix = settings.api_prefix or "/api/v1"
     app = FastAPI(
         title="FSR API",
-        description="Frontier-Signal-Radar API：可核查事件、证据、研究、协作与治理。",
+        description="Frontier Signal Radar API：可核查事件、证据、研究、协作与治理。",
         version=VERSION,
         lifespan=lifespan,
         docs_url=f"{prefix}/docs",

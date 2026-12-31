@@ -199,7 +199,6 @@ export default function EventDetailPage() {
     return (
       <EmptyState
         title="内容不可用或无权访问"
-        description="请确认链接是否正确，或返回动态查看其他事件。"
         action={
           <Link href="/feed" className="link text-sm">
             返回动态

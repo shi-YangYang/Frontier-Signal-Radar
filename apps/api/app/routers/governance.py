@@ -1472,9 +1472,9 @@ def test_channel(
 
     test_message = {
         "title": f"渠道测试：{channel.name}"[:300],
-        "text": "这是一条来自 Frontier-Signal-Radar 的渠道连通性测试消息。",
+        "text": "这是一条来自 Frontier Signal Radar 的渠道连通性测试消息。",
         "author": getattr(user, "display_name", "") or "",
-        "source": "前沿雷达",
+        "source": "Frontier Signal Radar",
         "postedAt": now.isoformat(),
         "kind": "test",
         "test": True,

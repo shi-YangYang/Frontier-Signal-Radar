@@ -99,7 +99,7 @@ def _msg(**overrides):
         "author": "作者",
         "url": "https://example.com/item",
         "postedAt": "2026-12-30T00:00:00+00:00",
-        "source": "前沿雷达",
+        "source": "Frontier Signal Radar",
     }
     message.update(overrides)
     return message

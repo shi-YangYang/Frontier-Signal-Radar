@@ -154,7 +154,7 @@ export default function TopicDetailPage() {
     return <PageStack><Link href="/topics" className="link inline-flex w-fit items-center gap-1.5 text-sm"><ArrowLeft className="size-3.5" aria-hidden="true" />返回专题</Link><ErrorState error={query.error} onRetry={query.refresh} /></PageStack>;
   }
   if (!parsed) {
-    return <EmptyState title="内容不可用或无权访问" description="请确认专题链接是否正确。" action={<Link href="/topics" className="link text-sm">返回专题</Link>} />;
+    return <EmptyState title="内容不可用或无权访问"  action={<Link href="/topics" className="link text-sm">返回专题</Link>} />;
   }
 
   const { topic, auto, manual, excluded } = parsed;
@@ -244,7 +244,6 @@ export default function TopicDetailPage() {
       <Card size="compact" className="gap-3">
         <CardHeader className="px-4 sm:px-5">
           <CardTitle as="h2" className="text-base font-semibold">手工收录与排除</CardTitle>
-          <p className="text-xs leading-5 text-muted-foreground">手工排除优先于自动匹配与手工收录；移除排除后，事件会恢复显示。</p>
         </CardHeader>
         <CardContent className="space-y-2.5 px-4 sm:px-5">
           {eventError ? <InlineAlert variant="danger" title="操作未完成">{eventError}</InlineAlert> : null}
@@ -290,11 +289,11 @@ export default function TopicDetailPage() {
       <div className="grid gap-5 lg:grid-cols-2">
         <section className="page-stack" aria-labelledby="topic-manual">
           <SectionHeading id="topic-manual" title="手工收录" meta={`${manual.length} 条`} />
-          {manual.length === 0 ? <EmptyState title="暂无手工收录事件" description="在上方输入事件 ID，将重点事件收入专题。" /> : manual.map((event) => <EventCard key={event.id} event={event} />)}
+          {manual.length === 0 ? <EmptyState title="暂无手工收录事件"  /> : manual.map((event) => <EventCard key={event.id} event={event} />)}
         </section>
         <section className="page-stack" aria-labelledby="topic-auto">
           <SectionHeading id="topic-auto" title="自动匹配" meta={`${auto.length} 条`} />
-          {auto.length === 0 ? <EmptyState title="暂无自动匹配事件" description="符合纳入条件且未被排除的事件会出现在这里。" /> : auto.map((event) => <EventCard key={event.id} event={event} />)}
+          {auto.length === 0 ? <EmptyState title="暂无自动匹配事件"  /> : auto.map((event) => <EventCard key={event.id} event={event} />)}
         </section>
       </div>
       <p className="text-xs text-muted-foreground">专题编号：{topicId}</p>

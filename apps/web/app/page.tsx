@@ -26,7 +26,7 @@ export default function HomePage() {
           <div className="flex justify-center">
             <BrandMark size={44} />
           </div>
-          <ErrorState error={error} title="暂时无法连接前沿雷达" onRetry={() => void refresh()} />
+          <ErrorState error={error} title="暂时无法连接 Frontier Signal Radar" onRetry={() => void refresh()} />
         </div>
       </main>
     );

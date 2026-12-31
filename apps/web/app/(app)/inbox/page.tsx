@@ -160,7 +160,6 @@ export default function InboxPage() {
       <PageHeader
         eyebrow="通知"
         title="通知中心"
-        description="重要更新、待办、提及与投递异常集中在这里。已读操作只作用于当前列表快照，新到通知保持未读。"
         meta={
           <>
             <span className="num">{items.length} 条当前列表</span>
@@ -224,7 +223,6 @@ export default function InboxPage() {
         <EmptyState
           icon={Bell}
           title={unreadOnly || kind !== "all" ? "当前条件没有通知" : "暂时没有通知"}
-          description={unreadOnly || kind !== "all" ? "切换类型或关闭「只看未读」查看全部通知。" : "重要更新、待办与投递异常会出现在这里。"}
           action={unreadOnly || kind !== "all" ? <Button variant="secondary" size="sm" onClick={() => { setKind("all"); setUnreadOnly(false); }}>清除筛选</Button> : undefined}
         />
       ) : (

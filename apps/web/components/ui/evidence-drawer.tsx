@@ -196,7 +196,7 @@ export function EvidenceDrawer({
               </h3>
               {linkOnly ? (
                 <p className="mt-2 rounded-xl border border-dashed border-border bg-background/60 px-3.5 py-3 text-sm leading-6 text-muted-foreground">
-                  该来源仅许可原文链接，不展示正文片段。请前往发布者页面查看完整内容。
+                  仅提供原文链接
                 </p>
               ) : selected.quote ? (
                 <blockquote className="quote-block mt-2 text-sm">{selected.quote}</blockquote>
@@ -207,7 +207,7 @@ export function EvidenceDrawer({
 
             {!selected.retrievable ? (
               <p className="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-xs leading-5 text-muted-foreground">
-                原文当前无法直接访问，仅保留已采集的证据记录。
+                原文暂不可访问
               </p>
             ) : null}
 

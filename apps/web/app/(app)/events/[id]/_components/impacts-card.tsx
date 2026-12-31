@@ -130,9 +130,6 @@ export function ImpactsCard({
             <CardTitle as="h2" className="text-base font-semibold">
               对本团队可能的影响
             </CardTitle>
-            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              仅展示当前范围内由已生效画像生成的条件化判断。
-            </p>
           </div>
         </div>
       </CardHeader>

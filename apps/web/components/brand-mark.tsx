@@ -14,7 +14,7 @@ export function BrandMark({
       height={size}
       className={cn("shrink-0", className)}
       role="img"
-      aria-label="前沿雷达"
+      aria-label="Frontier Signal Radar"
     >
       <defs>
         <linearGradient id="fsr-brand-bg" x1="0" y1="0" x2="1" y2="1">
@@ -41,11 +41,14 @@ export function BrandWordmark({
   className?: string;
 }) {
   return (
-    <div className={cn("flex min-w-0 items-center gap-2.5", className)}>
-      <BrandMark size={compact ? 30 : 34} />
-      <p className="truncate text-[15px] font-semibold tracking-tight text-foreground">
-        前沿雷达
-      </p>
+    <div
+      className={cn(
+        "flex min-w-0 items-center gap-2 text-[14px] font-semibold leading-none tracking-[-0.02em] text-foreground",
+        className,
+      )}
+    >
+      <BrandMark size={compact ? 28 : 32} />
+      <span className="truncate">Frontier Signal Radar</span>
     </div>
   );
 }

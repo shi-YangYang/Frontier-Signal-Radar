@@ -87,7 +87,6 @@ export default function EntitiesPage() {
       <PageHeader
         eyebrow="研究"
         title="实体"
-        description="查看企业、产品与研究对象，打开实体可追踪产品树、事件时间线与同口径对比。"
         actions={<Button size="sm" className="h-9" onClick={() => setShowForm((value) => !value)}><Plus className="size-3.5" aria-hidden="true" />新建实体</Button>}
       />
       {showForm ? (
@@ -127,7 +126,7 @@ export default function EntitiesPage() {
         </div>
       </div>
       {query.loading && !query.data ? <LoadingState label="正在读取实体…" rows={4} /> : query.error && !query.data ? <ErrorState error={query.error} onRetry={query.refresh} /> : filtered.length === 0 ? (
-        <EmptyState icon={Building2} title={entities.length === 0 ? "当前范围还没有实体" : "没有匹配的实体"} description={entities.length === 0 ? "可以新建企业或产品实体，后续从事件与监控中沉淀时间线。" : "换一个关键词，或新建实体。"} action={<Button size="sm" onClick={() => setShowForm(true)}>新建实体</Button>} />
+        <EmptyState icon={Building2} title={entities.length === 0 ? "当前范围还没有实体" : "没有匹配的实体"}  action={<Button size="sm" onClick={() => setShowForm(true)}>新建实体</Button>} />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((entity, index) => {

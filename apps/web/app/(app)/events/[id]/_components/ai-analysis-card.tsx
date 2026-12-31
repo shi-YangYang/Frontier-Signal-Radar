@@ -219,9 +219,6 @@ export function AiAnalysisCard({
             <CardTitle as="h2" className="text-base font-semibold">
               AI 分析建议
             </CardTitle>
-            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              基于当前可读证据生成建议，不会改动事件。
-            </p>
           </div>
         </div>
         <Button

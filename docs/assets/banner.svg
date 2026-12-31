@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="280" viewBox="0 0 1200 280" role="img" aria-labelledby="fsr-banner-title fsr-banner-desc">
-  <title id="fsr-banner-title">Frontier-Signal-Radar</title>
-  <desc id="fsr-banner-desc">Frontier-Signal-Radar — a self-hosted AI frontier intelligence platform. Public signals become verifiable events, evidence, and revisions.</desc>
+  <title id="fsr-banner-title">Frontier Signal Radar</title>
+  <desc id="fsr-banner-desc">Frontier Signal Radar — a self-hosted AI frontier intelligence platform. Public signals become verifiable events, evidence, and revisions.</desc>
   <defs>
     <linearGradient id="fsr-bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0b1420"/>
@@ -54,7 +54,7 @@
 
   <text x="118" y="78" fill="#8cbdff" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="600" letter-spacing="3.2">SELF-HOSTED AI FRONTIER INTELLIGENCE</text>
 
-  <text x="56" y="163" fill="#f2f7fd" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="66" font-weight="700" letter-spacing="-1.2">Frontier-Signal-Radar</text>
+  <text x="56" y="163" fill="#f2f7fd" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="66" font-weight="700" letter-spacing="-1.2">Frontier Signal Radar</text>
 
   <rect x="58" y="186" width="92" height="5" rx="2.5" fill="url(#fsr-accent)"/>
 

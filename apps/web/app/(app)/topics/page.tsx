@@ -131,7 +131,6 @@ export default function TopicsPage() {
       <PageHeader
         eyebrow="研究"
         title="专题"
-        description="围绕研究问题组织事件：自动匹配、手工收录与手工排除集中管理，手工排除始终优先。"
         meta={
           <>
             <span className="num">{summary.total} 个专题</span>
@@ -230,7 +229,6 @@ export default function TopicsPage() {
         <EmptyState
           icon={FolderKanban}
           title={topics.length === 0 ? "当前范围还没有专题" : "当前条件没有匹配的专题"}
-          description={topics.length === 0 ? "新建专题，设置研究问题、复查日与结论；也可以前往团队空间查看共享专题。" : "切换筛选或清空关键词。"}
           action={topics.length === 0 ? <Button size="sm" onClick={() => setShowForm(true)}>新建专题</Button> : <Button variant="secondary" size="sm" onClick={() => { setFilter("all"); setKeyword(""); }}>清除筛选</Button>}
         />
       ) : (

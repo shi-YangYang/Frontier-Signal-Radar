@@ -27,8 +27,8 @@ export function PageHeader({
 }) {
   return (
     <header className={cn("flex flex-col gap-3", className)}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 space-y-1.5">
+      <div className={cn("flex flex-col gap-3 sm:flex-row sm:justify-between", description ? "sm:items-start" : "sm:items-center")}>
+        <div className="min-w-0 space-y-1">
           {eyebrow ? <div className="eyebrow">{eyebrow}</div> : null}
           <h1 className="page-title">{title}</h1>
           {description ? (

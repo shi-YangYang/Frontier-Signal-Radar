@@ -215,7 +215,6 @@ export default function TeamPage() {
       <PageHeader
         eyebrow="协作"
         title="团队空间"
-        description="共享专题、团队推荐、开放任务、近期报告与画像在同一范围内协作；只展示当前账号有权访问的范围。"
         meta={scopeName ? <span>当前范围：{scopeName}</span> : <span>尚未加入具体范围</span>}
         actions={
           <>
@@ -235,7 +234,6 @@ export default function TeamPage() {
         <Card size="compact" className="gap-4">
           <CardHeader className="px-4 sm:px-5">
             <CardTitle as="h2" className="text-base font-semibold">创建专题</CardTitle>
-            <p className="text-xs text-muted-foreground">自动匹配与手工收录/排除并行，手工排除优先；创建专题不会触发外发。</p>
           </CardHeader>
           <CardContent className="px-4 sm:px-5">
             <form onSubmit={createTopic} className="space-y-3">
@@ -277,7 +275,7 @@ export default function TeamPage() {
       <section className="space-y-3" aria-labelledby="team-topics">
         <SectionHeading id="team-topics" title="共享专题" meta={`${topics.length} 个`} action={<Link href="/topics" className="link text-sm">全部专题</Link>} />
         {topicsQuery.loading && !topicsQuery.data ? <LoadingState label="正在读取专题…" rows={3} /> : topicsQuery.error && !topicsQuery.data ? sectionError(topicsQuery.error, topicsQuery.refresh) : topics.length === 0 ? (
-          <EmptyState icon={FolderKanban} title="当前范围还没有共享专题" description="创建一个研究问题，把自动命中与手工收录的事件集中起来。" action={<Button size="sm" onClick={() => setShowTopicForm(true)}>创建专题</Button>} />
+          <EmptyState icon={FolderKanban} title="当前范围还没有共享专题"  action={<Button size="sm" onClick={() => setShowTopicForm(true)}>创建专题</Button>} />
         ) : (
           <div className="grid gap-3 lg:grid-cols-3">
             {topics.slice(0, 6).map((topic, index) => {
@@ -302,7 +300,7 @@ export default function TeamPage() {
       <section className="space-y-3" aria-labelledby="team-recommendations">
         <SectionHeading id="team-recommendations" title="团队推荐" meta="按团队视图返回" action={<Link href="/feed?view=team" className="link text-sm">在动态中查看</Link>} />
         {eventsQuery.loading && !eventsQuery.data ? <LoadingState label="正在读取团队推荐…" rows={3} /> : eventsQuery.error && !eventsQuery.data ? sectionError(eventsQuery.error, eventsQuery.refresh) : events.length === 0 ? (
-          <EmptyState title="当前范围暂无团队推荐" description="团队推荐会随关注、专题与审核结果更新。" />
+          <EmptyState title="当前范围暂无团队推荐"  />
         ) : (
           <div className="grid gap-3 lg:grid-cols-2">
             {events.map((event) => <EventCard key={event.id} event={event} />)}
@@ -314,7 +312,7 @@ export default function TeamPage() {
         <section className="page-stack" aria-labelledby="team-tasks">
           <SectionHeading id="team-tasks" title="开放任务" meta={`${tasks.length} 项`} action={<Link href="/tasks?view=team" className="link text-sm">全部任务</Link>} />
           {tasksQuery.loading && !tasksQuery.data ? <LoadingState label="正在读取任务…" rows={3} /> : tasksQuery.error && !tasksQuery.data ? sectionError(tasksQuery.error, tasksQuery.refresh) : tasks.length === 0 ? (
-            <EmptyState icon={SquareCheckBig} title="当前没有开放任务" description="从事件详情创建任务，明确负责人、期限与完成标准。" />
+            <EmptyState icon={SquareCheckBig} title="当前没有开放任务"  />
           ) : (
             <Card size="compact" className="gap-0 py-1">
               <CardContent className="divide-y divide-border px-4">
@@ -338,7 +336,7 @@ export default function TeamPage() {
         <section className="page-stack" aria-labelledby="team-reports">
           <SectionHeading id="team-reports" title="近期报告" meta={`${reports.length} 份`} action={<Link href="/reports" className="link text-sm">报告中心</Link>} />
           {reportsQuery.loading && !reportsQuery.data ? <LoadingState label="正在读取报告…" rows={3} /> : reportsQuery.error && !reportsQuery.data ? sectionError(reportsQuery.error, reportsQuery.refresh) : reports.length === 0 ? (
-            <EmptyState icon={FileText} title="当前范围还没有报告" description="在报告中心新建草稿，提交审核后由其他审核人审批。" />
+            <EmptyState icon={FileText} title="当前范围还没有报告"  />
           ) : (
             <Card size="compact" className="gap-0 py-1">
               <CardContent className="divide-y divide-border px-4">
@@ -363,7 +361,6 @@ export default function TeamPage() {
           <Card size="compact" className="gap-3">
             <CardHeader className="px-4 sm:px-5">
               <CardTitle as="h3" className="text-sm font-semibold">新建画像草稿</CardTitle>
-              <p className="text-xs leading-5 text-muted-foreground">草稿不会影响事件判断；需由同范围另一名审核人复核通过后生效。</p>
             </CardHeader>
             <CardContent className="px-4 sm:px-5">
               <form onSubmit={createProfile} className="space-y-3">
@@ -389,7 +386,7 @@ export default function TeamPage() {
         ) : null}
 
         {profilesQuery.loading && !profilesQuery.data ? <LoadingState label="正在读取画像…" rows={3} /> : profilesQuery.error && !profilesQuery.data ? sectionError(profilesQuery.error, profilesQuery.refresh) : profiles.length === 0 ? (
-          <EmptyState icon={UserRound} title="当前范围还没有画像" description="画像描述团队的关注点、依赖与限制；草稿经复核后用于条件化影响分析。" action={<Button size="sm" onClick={() => setShowProfileForm(true)}>新建画像草稿</Button>} />
+          <EmptyState icon={UserRound} title="当前范围还没有画像"  action={<Button size="sm" onClick={() => setShowProfileForm(true)}>新建画像草稿</Button>} />
         ) : (
           <div className="grid gap-3 lg:grid-cols-2">
             {profiles.map((profile, index) => {
@@ -425,7 +422,6 @@ export default function TeamPage() {
                           <Input id={`profile-reason-${id}`} value={reviewReasons[id] ?? ""} onChange={(value) => setReviewReasons((current) => ({ ...current, [id]: value }))} placeholder="说明通过依据或退回原因" disabled={isReviewing} />
                         </FormField>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] text-muted-foreground">需同范围另一名审核人复核；作者本人操作会被拒绝。</span>
                           <div className="flex gap-2">
                             <Button variant="secondary" size="sm" onClick={() => void reviewProfile(profile, "reject")} disabled={isReviewing}>退回</Button>
                             <Button size="sm" onClick={() => void reviewProfile(profile, "approve")} disabled={isReviewing}>{isReviewing ? "处理中…" : "复核通过"}</Button>

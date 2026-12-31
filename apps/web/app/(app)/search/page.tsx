@@ -331,7 +331,6 @@ export default function SearchPage() {
       <PageHeader
         eyebrow="检索"
         title="搜索"
-        description="跨事件、原始资讯、实体、报告与任务检索；结果只包含当前账号可访问的内容。"
       />
 
       <Card size="compact" className="gap-4">
@@ -367,9 +366,6 @@ export default function SearchPage() {
             </div>
           </form>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs leading-5 text-muted-foreground">
-              支持空格分词、双引号短语、减号排除，以及 source / entity / topic / lang / after / before 字段。
-            </p>
             <div className="flex flex-wrap items-center gap-2">
               {query || sort !== "relevance" || result ? (
                 <Button variant="ghost" size="sm" onClick={clearAll}>
@@ -551,14 +547,12 @@ export default function SearchPage() {
         <EmptyState
           icon={SearchIcon}
           title="输入关键词开始检索"
-          description="可以搜索事件标题与摘要、来源原文、实体名称、报告或任务，并使用字段条件缩小范围。"
         />
       ) : result ? (
         total === 0 && !error ? (
           <EmptyState
             icon={SearchIcon}
             title="当前条件没有匹配的事件"
-            description="这不是系统错误。可以清除筛选、减少关键词，或检查查询语法后重试。"
             action={
               <Button variant="secondary" size="sm" onClick={clearAll}>
                 <X className="size-3.5" aria-hidden="true" />
