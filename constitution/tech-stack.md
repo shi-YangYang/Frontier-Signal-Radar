@@ -6,83 +6,79 @@
 
 | 项 | 值 |
 | --- | --- |
-| 语言 | TypeScript 5.x |
-| Runtime | Node.js >= 20 |
-| 包管理器 | npm（`package-lock.json` 已提交，不擅自删除或重建） |
+| 前端 | TypeScript、React 19、Next.js（App Router） |
+| 后端 | Python 3.9+、FastAPI、Pydantic v2、SQLAlchemy 2、Alembic |
+| 异步 | Celery + Redis（worker/beat）；生产 Compose 独立进程 |
+| 包管理 | npm（`apps/web/package-lock.json`）；pip requirements（`apps/api/requirements.txt`） |
 
 ## 技术栈
 
 | 层 | 选型 |
 | --- | --- |
-| 后端框架 | Fastify 5 + @fastify/static |
-| 数据库 | SQLite，通过 Prisma 6.19.3 访问（schema：`prisma/schema.prisma`） |
-| 浏览器抓取 | Playwright Chromium ^1.59（持久化 profile） |
-| 前端 | Vue 3.5 + vue-router 5 + Vite 8 + vue-tsc |
-| 日志 | 项目内 `src/lib/logger` |
-| HTTP 客户端 | 项目内 `src/lib/http` |
-| RSS/Atom 解析 | fast-xml-parser ^5.11（仅订阅源解析使用） |
-| RSS 代理 | undici（ProxyAgent，仅 RSS 抓取使用；仅支持 http/https 代理） |
-| 队列 | 不使用 BullMQ；Redis 仅用于 `/ready` 就绪检查，核心功能不强依赖 |
+| Web 框架 | Next.js App Router + React + TypeScript |
+| UI 与样式 | Tailwind CSS v4 + **beui**（MIT，beui.dev/shadcn registry 源码组件，基于 Motion） |
+| 图表 | Apache ECharts（带可读数据表替代） |
+| API | FastAPI + SQLAlchemy 2 + Alembic + Pydantic v2 |
+| 数据库 | 生产 PostgreSQL 16（pgvector 镜像）；本地/自动化测试支持 SQLite 兼容 |
+| 缓存/队列 | Redis 7 + Celery（任务账本与 Outbox 保存在数据库，Redis 故障可恢复） |
+| 网关/部署 | Nginx + Docker Compose；私有文件卷；可选 HTTPS 由网关终结 |
+| 测试 | pytest + httpx（API 集成/验收）；TypeScript 类型检查 + Next build；隔离演示数据开关 |
 
 ## 业务代码目录
 
 | 目录 | 职责 |
 | --- | --- |
-| `src/` | 后端源码（app / config / server / shared / lib / modules） |
-| `web/admin/` | Vue 本地管理前端 |
-| `prisma/` | SQLite schema 与 migrations |
-| `scripts/` | 初始化、Prisma 包装、冒烟脚本 |
-
-## 文档与 Agent 结构位置
-
-| 路径 | 职责 |
-| --- | --- |
-| `README.md` | 面向用户的项目说明 |
-| `AGENTS.md` | Agent 开发规范与协作流程 |
-| `constitution/` | 项目使命、路线图、技术栈 |
-| `specs/` | SDD 规格、历史摘要与验收记录 |
-| `.ai/` | 决策留痕、工作流、提示词、规则 |
+| `apps/web/` | Next.js 前端：用户端与管理端页面、beui 组件、API 客户端、主题 |
+| `apps/api/app/` | FastAPI 应用：models、schemas、auth/policy、routers、services、seed、workers 入口 |
+| `workers/` | Celery 应用与异步任务（采集/分析/通知/报告/运营） |
+| `packages/contracts/` | `analysis.schema.json`、`scenario.json`、契约样例 |
+| `infra/` | Docker Compose、Nginx、Dockerfile、环境变量模板 |
+| `tests/api/` | 后端集成与验收测试 |
+| `scripts/` | 初始化、演示数据、验证脚本 |
+| `docs/` | 产品、站点、数据、服务、部署、运维、验收、第三方归属 |
+| `specs/`、`constitution/`、`.ai/` | Agent 规格、宪法、规则与决策 |
 
 ## 常用命令
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run setup` | 首次初始化（依赖、Prisma Client、migration、Playwright Chromium） |
-| `npm run setup:dry-run` | 预览初始化步骤 |
-| `npm run local` | 构建并启动本地服务 |
-| `npm run dev` | 后端开发模式（tsx watch，不自动构建前端） |
-| `npm run build` | 后端 tsc + 前端 Vite 构建 |
-| `npm run typecheck` | 后端 + 前端类型检查 |
-| `npm run smoke:e2e` | 本地端到端冒烟（不访问真实 X/飞书） |
-| `npm run prisma:generate` | 生成 Prisma Client |
-| `npm run prisma:migrate:deploy` | 执行数据库迁移 |
-| `npm run playwright:install` | 安装 Chromium |
+| `npm --prefix apps/web install` | 安装前端依赖 |
+| `npm --prefix apps/web run dev` | 启动 Next.js 开发服务 |
+| `npm --prefix apps/web run build` | 构建前端生产产物 |
+| `npm --prefix apps/web run typecheck` | TypeScript 类型检查 |
+| `python3 -m venv .venv && .venv/bin/pip install -r apps/api/requirements.txt` | 安装后端依赖 |
+| `.venv/bin/uvicorn app.main:app --app-dir apps/api --reload` | 启动 API 开发服务 |
+| `.venv/bin/pytest tests/api -q` | 运行后端测试 |
+| `.venv/bin/alembic -c apps/api/alembic.ini upgrade head` | 执行数据库迁移 |
+| `FSR_DEMO_DATA=1 ...` | 显式启用演示数据（生产默认关闭） |
+| `bash scripts/verify.sh` | 运行本地类型检查、构建与 API 测试 |
+| `docker compose -f infra/docker-compose.yml up -d --build` | 启动完整本地栈（Postgres/Redis/API/Worker/Beat/Web/Nginx） |
 
 ## 测试与质量
 
 | 项 | 现状 |
 | --- | --- |
-| 单元测试框架 | 未引入 |
-| 端到端冒烟 | `scripts/smoke-e2e.ts`（`npm run smoke:e2e`） |
-| Lint / Format | 未配置，仅做类型检查 |
-| CI | GitHub Actions：PR 到 `master` 时执行 Prisma Client 生成、类型检查、构建与冒烟测试（`.github/workflows/ci.yml`） |
+| 后端测试 | pytest + FastAPI TestClient（SQLite 临时库 + 冻结时钟 + Mock 渠道/模型） |
+| 前端检查 | `npm run typecheck`、`npm run build`；页面/接口烟雾脚本 |
+| 验收追踪 | `docs/traceability.md`（57 项）；执行结果 `docs/acceptance-status.md` |
+| CI | `.github/workflows/ci.yml`（前端构建/类型检查 + 后端 pytest，待最终配置） |
+| Lint/Format | 前端 ESLint 可选；后端 ruff 可选（未强制） |
 
 ## 配置与运行
 
 | 项 | 值 |
 | --- | --- |
-| 配置文件 | `.env`（模板 `.env.example`，不提交真实 `.env`） |
-| 默认监听 | `0.0.0.0:3000`（Web 控制台按本机使用设计） |
-| 默认数据库 | `.data/ai-news-monitor.sqlite` |
-| 运行方式 | 单机本地运行，无 Docker 依赖 |
-| 配置优先级 | Web 控制台 SQLite 配置 > `.env` 默认值 |
-| 部署 | 本机直接运行；如需访问 X，配置 `X_BROWSER_PROXY_URL` 代理 |
+| 配置模板 | `infra/.env.example` |
+| 默认开发端口 | Web 3000（Next dev）/ API 8000；Compose 由 Nginx 80/443 统一入口 |
+| 数据库 | Compose 使用 `pgvector/pgvector:pg16`；测试 `sqlite:///:memory:` 或临时文件 |
+| 队列 | Redis 7；本地测试可同步执行，不要求 Redis |
+| 外部集成 | OIDC/LDAP、模型网关、企业渠道均为配置接口；未配置时明确不可用/降级 |
+| 演示数据 | `FSR_DEMO_DATA=1` 显式启用；生产默认不预置虚构新闻 |
 
 ## 重要约束
 
-- X 数据源支持 `browser` 与 `api` 两种模式，默认 `browser`
-- 订阅源支持 `x` 与 `rss` 两种类型；`watch_accounts.source_type` 默认 `x`，RSS 以 `(source_type, source_url)` 唯一
-- 浏览器代理支持 `http://`、`https://`、`socks5://`
-- 密钥、Token、Webhook、浏览器 profile 不写入日志、不提交 Git
-- 不引入 Docker、Redis 等核心运行强依赖
-- 业务代码目录一经确定，不得擅自迁移或重命名
+- 所有真实外发、生产部署、导入公司数据与授权动作默认关闭，需部署方配置后启用。
+- 不在代码/仓库提交真实密钥、Cookie、Webhook；前端不读取模型凭据。
+- 业务代码目录与 Agent 结构（`AGENTS.md`、`constitution/`、`specs/`、`.ai/`）按本文件维护，不擅自替换。
+- 中文界面；保留外文原题与术语；所有可分享地址打开时重新鉴权。
+- 旧「消息雷达」技术栈（Vue/Element Plus/Fastify/Prisma/SQLite/微信桥）已随产品重建废弃，仅保留 Git 历史。

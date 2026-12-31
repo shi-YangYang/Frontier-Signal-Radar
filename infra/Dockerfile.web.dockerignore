@@ -1,0 +1,23 @@
+# BuildKit 的 Dockerfile 专用忽略文件（相对于仓库根构建上下文）。
+.git
+.gitignore
+.venv
+**/__pycache__
+**/*.py[cod]
+**/node_modules
+apps/web/node_modules
+apps/web/.next
+apps/web/out
+apps/web/tsconfig.tsbuildinfo
+**/.next
+**/.env
+.env
+infra/.env
+apps/api
+workers
+data
+**/data
+docs
+specs
+tests
+.github

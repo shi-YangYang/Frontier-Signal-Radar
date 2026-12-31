@@ -1,0 +1,253 @@
+# FSR 本地/单机生产栈。使用方式（在仓库根目录）：
+#   make env                    # 首次生成 infra/.env（也可手动复制 .env.example 后编辑）
+#   # 按需修改 FSR_ENV / 密钥 / 模型 / 域名等配置
+#   make up                     # 等价于 docker compose --env-file infra/.env -f infra/docker-compose.yml up -d --build
+# 入口：http://localhost:8080（FSR_HTTP_PORT 可改）；Nginx 将 /api/ 与 /health 代理到 API，其余到 Web。
+# 所有带 :- 的变量都有本地默认值，缺失 .env 也能通过 `docker compose config`。
+name: fsr
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# API/Worker/Beat 共享的应用配置；DATABASE_URL/REDIS_URL 在容器网络内覆盖为服务名。
+x-fsr-env: &fsr-env
+  FSR_ENV: ${FSR_ENV:-development}
+  FSR_SECRET_KEY: ${FSR_SECRET_KEY:-change-me-in-production}
+  FSR_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-fsr}:${POSTGRES_PASSWORD:-fsr_local_password}@postgres:5432/${POSTGRES_DB:-fsr}
+  FSR_REDIS_URL: redis://redis:6379/0
+  FSR_STORAGE_DIR: /app/data/files
+  FSR_DEMO_DATA: ${FSR_DEMO_DATA:-0}
+  FSR_ALLOW_DEFAULT_ADMIN: ${FSR_ALLOW_DEFAULT_ADMIN:-0}
+  FSR_ADMIN_EMAIL: ${FSR_ADMIN_EMAIL:-admin@frontier.local}
+  FSR_ADMIN_PASSWORD: ${FSR_ADMIN_PASSWORD:-}
+  FSR_ADMIN_NAME: ${FSR_ADMIN_NAME:-管理员}
+  FSR_AUTH_LOCAL_ENABLED: ${FSR_AUTH_LOCAL_ENABLED:-true}
+  FSR_SESSION_TTL_HOURS: ${FSR_SESSION_TTL_HOURS:-24}
+  FSR_CORS_ORIGINS: ${FSR_CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost:3000,http://127.0.0.1:3000}
+  FSR_TIMEZONE: ${FSR_TIMEZONE:-Asia/Shanghai}
+  FSR_ALLOWED_OUTBOUND_HOSTS: ${FSR_ALLOWED_OUTBOUND_HOSTS:-}
+  FSR_OIDC_ENABLED: ${FSR_OIDC_ENABLED:-false}
+  FSR_OIDC_ISSUER: ${FSR_OIDC_ISSUER:-}
+  FSR_OIDC_CLIENT_ID: ${FSR_OIDC_CLIENT_ID:-}
+  FSR_OIDC_CLIENT_SECRET: ${FSR_OIDC_CLIENT_SECRET:-}
+  FSR_OIDC_SCOPES: ${FSR_OIDC_SCOPES:-openid profile email}
+  FSR_OIDC_REDIRECT_URI: ${FSR_OIDC_REDIRECT_URI:-}
+  FSR_OIDC_ALLOWED_DOMAINS: ${FSR_OIDC_ALLOWED_DOMAINS:-}
+  FSR_OIDC_AUTO_PROVISION: ${FSR_OIDC_AUTO_PROVISION:-true}
+  FSR_OIDC_ADMIN_ROLE: ${FSR_OIDC_ADMIN_ROLE:-fsr-admin}
+  FSR_OIDC_REQUIRE_EMAIL_VERIFIED: ${FSR_OIDC_REQUIRE_EMAIL_VERIFIED:-true}
+  FSR_OIDC_HTTP_TIMEOUT_SECONDS: ${FSR_OIDC_HTTP_TIMEOUT_SECONDS:-5}
+  FSR_OIDC_AUTHORIZATION_ENDPOINT: ${FSR_OIDC_AUTHORIZATION_ENDPOINT:-}
+  FSR_OIDC_TOKEN_ENDPOINT: ${FSR_OIDC_TOKEN_ENDPOINT:-}
+  FSR_OIDC_JWKS_URI: ${FSR_OIDC_JWKS_URI:-}
+  FSR_OIDC_USERINFO_ENDPOINT: ${FSR_OIDC_USERINFO_ENDPOINT:-}
+  FSR_DIRECTORY_ENABLED: ${FSR_DIRECTORY_ENABLED:-false}
+  FSR_LDAP_SERVER_URL: ${FSR_LDAP_SERVER_URL:-}
+  FSR_LDAP_BIND_DN: ${FSR_LDAP_BIND_DN:-}
+  FSR_LDAP_BIND_PASSWORD_REF: ${FSR_LDAP_BIND_PASSWORD_REF:-}
+  FSR_LDAP_BASE_DN: ${FSR_LDAP_BASE_DN:-}
+  FSR_LDAP_USER_FILTER: ${FSR_LDAP_USER_FILTER:-(objectClass=inetOrgPerson)}
+  FSR_LDAP_EMAIL_ATTRIBUTE: ${FSR_LDAP_EMAIL_ATTRIBUTE:-mail}
+  FSR_LDAP_NAME_ATTRIBUTE: ${FSR_LDAP_NAME_ATTRIBUTE:-displayName}
+  FSR_LDAP_SUBJECT_ATTRIBUTE: ${FSR_LDAP_SUBJECT_ATTRIBUTE:-entryDN}
+  FSR_LDAP_SCOPE_MAPPINGS: ${FSR_LDAP_SCOPE_MAPPINGS:-[]}
+  FSR_LDAP_ADMIN_GROUP: ${FSR_LDAP_ADMIN_GROUP:-}
+  FSR_LDAP_ALLOWED_DOMAINS: ${FSR_LDAP_ALLOWED_DOMAINS:-}
+  FSR_LDAP_AUTO_PROVISION: ${FSR_LDAP_AUTO_PROVISION:-true}
+  FSR_LDAP_DISABLE_MISSING: ${FSR_LDAP_DISABLE_MISSING:-true}
+  FSR_LDAP_MAX_USERS: ${FSR_LDAP_MAX_USERS:-5000}
+  FSR_LDAP_TIMEOUT_SECONDS: ${FSR_LDAP_TIMEOUT_SECONDS:-5}
+  FSR_MODEL_ENABLED: ${FSR_MODEL_ENABLED:-false}
+  FSR_MODEL_PROVIDER: ${FSR_MODEL_PROVIDER:-}
+  FSR_MODEL_BASE_URL: ${FSR_MODEL_BASE_URL:-}
+  FSR_MODEL_API_KEY_REF: ${FSR_MODEL_API_KEY_REF:-}
+  FSR_MODEL_NAME: ${FSR_MODEL_NAME:-offline-rules}
+  FSR_MODEL_DAILY_BUDGET_USD: ${FSR_MODEL_DAILY_BUDGET_USD:-20}
+  FSR_MODEL_TIMEOUT_SECONDS: ${FSR_MODEL_TIMEOUT_SECONDS:-30}
+  FSR_MODEL_MAX_RETRIES: ${FSR_MODEL_MAX_RETRIES:-2}
+  FSR_MODEL_INPUT_PRICE_PER_1K: ${FSR_MODEL_INPUT_PRICE_PER_1K:-0}
+  FSR_MODEL_OUTPUT_PRICE_PER_1K: ${FSR_MODEL_OUTPUT_PRICE_PER_1K:-0}
+  FSR_EXTERNAL_DELIVERY_ENABLED: ${FSR_EXTERNAL_DELIVERY_ENABLED:-false}
+  FSR_AUTO_CREATE: "0"
+  FSR_SCHEDULER_ENABLED: "false"
+  FSR_RULE_LOOKBACK_DAYS: ${FSR_RULE_LOOKBACK_DAYS:-30}
+  FSR_RETENTION_READINGS_DAYS: ${FSR_RETENTION_READINGS_DAYS:-30}
+  FSR_RETENTION_INBOX_DAYS: ${FSR_RETENTION_INBOX_DAYS:-90}
+  FSR_RETENTION_SESSION_DAYS: ${FSR_RETENTION_SESSION_DAYS:-7}
+  FSR_RETENTION_IDEMPOTENCY_DAYS: ${FSR_RETENTION_IDEMPOTENCY_DAYS:-1}
+  FSR_RETENTION_OUTBOX_DAYS: ${FSR_RETENTION_OUTBOX_DAYS:-30}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fsr}
+      POSTGRES_USER: ${POSTGRES_USER:-fsr}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fsr_local_password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  api:
+    image: fsr-api:local
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.api
+      args:
+        INSTALL_PDF_BROWSER: ${INSTALL_PDF_BROWSER:-1}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment: *fsr-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - fsrdata:/app/data
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
+
+  worker:
+    image: fsr-worker:local
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.worker
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment: *fsr-env
+    command:
+      - celery
+      - -A
+      - workers.celery_app
+      - worker
+      - -Q
+      - default,polling,analysis,delivery,reports
+      - --loglevel=info
+      - --concurrency=${CELERY_CONCURRENCY:-2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    volumes:
+      - fsrdata:/app/data
+    logging: *default-logging
+
+  beat:
+    image: fsr-worker:local
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.worker
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment: *fsr-env
+    command:
+      - celery
+      - -A
+      - workers.celery_app
+      - beat
+      - --loglevel=info
+      - --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    logging: *default-logging
+
+  web:
+    image: fsr-web:local
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.web
+      args:
+        FSR_API_BASE_URL: http://api:8000
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      # 运行时读取：Next Route Handler 按请求转发到 API（localhost 开发同样适用）。
+      FSR_API_BASE_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${FSR_HTTP_PORT:-8080}:80"
+      # 默认配置只监听 80；启用 TLS 时用 infra/nginx-tls.conf.example 替换挂载并映射证书。
+      - "${FSR_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      # Default config answers over HTTP; TLS config redirects HTTP to HTTPS and may use a
+      # private/self-signed cert on an internal loopback, so accept either scheme locally.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health || wget --no-check-certificate -q -O /dev/null https://127.0.0.1/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    logging: *default-logging
+
+volumes:
+  pgdata:
+  redisdata:
+  fsrdata:
