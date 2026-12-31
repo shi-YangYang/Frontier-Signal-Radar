@@ -796,6 +796,9 @@ def seed_demo(db: DBSession) -> dict:
                 review_reason="依赖与口径已由另一名审核人核对（演示）。",
             )
         )
+        # PostgreSQL enforces the profile-revision foreign key immediately; do not rely
+        # on SQLite's default deferred/disabled foreign keys before inserting impacts.
+        db.flush()
     impact = db.get(Impact, "imp-demo-1")
     if impact is None:
         db.add(
@@ -889,6 +892,8 @@ def seed_demo(db: DBSession) -> dict:
     for tid, name, kind, sections in templates:
         if db.get(ReportTemplate, tid) is None:
             db.add(ReportTemplate(id=tid, name=name, kind=kind, sections=sections, scope_id="company"))
+    # Reports reference templates by FK; flush them before inserting seeded reports.
+    db.flush()
 
     if db.get(Report, "rpt-demo-draft") is None:
         draft_sections = [

@@ -14,12 +14,27 @@ ALLOWED_PROVIDERS = {"rss", "json_api", "web_diff", "manual"}
 ALLOWED_RIGHTS = {"link_only", "excerpt", "licensed_full"}
 
 
+def _package_sources_path(filename: str) -> Path:
+    """Locate a packaged data file in both repo layout and flattened images.
+
+    Repo checkout: ``apps/api/app/services/source_catalog.py`` -> repo root at parents[4].
+    Container:     ``/app/app/services/source_catalog.py`` -> ``/app`` at parents[2].
+    Walking all ancestors avoids assuming a fixed depth.
+    """
+    relative = Path("packages") / "sources" / filename
+    for base in Path(__file__).resolve().parents:
+        candidate = base / relative
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(f"packaged source data not found: packages/sources/{filename}")
+
+
 def catalog_path() -> Path:
-    return Path(__file__).resolve().parents[4] / "packages" / "sources" / "catalog.json"
+    return _package_sources_path("catalog.json")
 
 
 def industry_templates_path() -> Path:
-    return Path(__file__).resolve().parents[4] / "packages" / "sources" / "industry-templates.json"
+    return _package_sources_path("industry-templates.json")
 
 
 def load_industry_templates() -> Dict[str, Any]:

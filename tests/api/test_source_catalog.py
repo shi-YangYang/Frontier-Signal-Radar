@@ -150,3 +150,25 @@ def test_source_catalog_api_and_import_permissions(backend, admin, employee):
     assert any(source["url"] == "https://openai.com/api/pricing/" for source in listed)
     allowed = admin.get("/api/v1/sources/catalog?channel=ai_dev")
     assert allowed.status_code == 200
+
+
+def test_source_catalog_locates_packaged_data_in_flattened_container(tmp_path, monkeypatch):
+    fake_module = tmp_path / "app" / "app" / "services" / "source_catalog.py"
+    fake_module.parent.mkdir(parents=True)
+    fake_module.write_text("", encoding="utf-8")
+    packaged = tmp_path / "app" / "packages" / "sources"
+    packaged.mkdir(parents=True)
+    (packaged / "catalog.json").write_text("{}", encoding="utf-8")
+    (packaged / "industry-templates.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(source_catalog, "__file__", str(fake_module))
+    assert source_catalog.catalog_path() == packaged / "catalog.json"
+    assert source_catalog.industry_templates_path() == packaged / "industry-templates.json"
+
+    (packaged / "catalog.json").unlink()
+    try:
+        source_catalog.catalog_path()
+    except FileNotFoundError as exc:
+        assert "packaged source data not found" in str(exc)
+    else:
+        raise AssertionError("missing catalog.json must fail clearly")
