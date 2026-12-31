@@ -55,12 +55,15 @@
   4. 发送侧保持关闭（`FSR_EXTERNAL_DELIVERY_ENABLED=false`），确认无外发；恢复后对仍有读权的原收件人更正仅人工触发；
   5. 记录实测 RPO/RTO、耗时与问题；用 `run_restore_drill` 写入 `RestoreDrill` 应用级清单工件校验记录（不执行恢复、不覆盖数据；真实 `pg_dump` 恢复仍需按本节手工验证）。
 - 恢复后必须：撤销旧会话、按当前成员重算权限、确认已删除/撤权内容不复活；不要直接覆盖生产做“演练”。
+- **本机隔离实测记录（2026-12-31）**：对隔离栈执行 `pg_dump -Fc`（0.288s，207,768 字节，SHA-256 `2688194a…`），恢复到全新 PostgreSQL 16(pgvector)（`pg_restore --no-owner --no-privileges`，1.74s）；`alembic_version=0a943aa6c2ad`、users/posts/events/evidence/reports/audit_logs 计数逐项一致；恢复后 API 容器 5.623s 就绪并完成登录与 events/reports 读取。本机演练 RTO≈7.36s、备份点后 RPO=0；该结果只证明流程可执行，生产 RPO/RTO 取决于备份调度、存储与目标硬件。
+- **LDAP 企业目录同步**：先以 `FSR_DIRECTORY_ENABLED=false` 保持关闭；配置 `FSR_LDAP_*` 后先调用 `POST /api/v1/directory/sync` body `{"dryRun":true}` 核对 created/bound/updated/membership 变更，再执行真实同步。空目录（0 个有效用户）不会批量停用；离职停用依赖 `disableMissing`，停用会撤销会话、取消排队任务与待发投递并转交待办。`ldap_admin_group` 未配置时不会授予管理员；建议 `ldaps://` 并验证 CA 与分组属性；真实 AD/LDAP 的嵌套组需在部署侧转换为直接 `memberOf` 或扩展实现。
 
 ## 5. 模型预算与降级流程
 
 - 会话与令牌：会话令牌在数据库只存 `HMAC-SHA256(FSR_SECRET_KEY, token)`；轮换 `FSR_SECRET_KEY` 立即使现有会话失效，需同步更新部署环境中的密钥。
 - 登录 Cookie：`security.sessionCookieSecureInProduction`（运行中心可配置）与 `FSR_ENV=production` 同时为真时，会话与 CSRF Cookie 带 `Secure`；本地 HTTP 开发环境不强制。
 - 外部投递：`FSR_EXTERNAL_DELIVERY_ENABLED=true` 与运行中心 `outbound.externalDeliveryEnabled=true` 为 AND 关系；任一关闭时外部渠道不外发。演示数据开关在运行中心保存后，于下一次启动/执行种子时生效（不会即时创建或删除数据）。
+- **模型评测与切换（AC-53）**：在隔离库或生产变更窗口运行 `scripts/evaluate_models.py --model-id <候选ID> --prompt-template strict-v1,strict-v2 --threshold 0.8 --json`；只有确认通过门禁（`score>=threshold` 且 `safetyFailures=0`）才加 `--activate`。评测/回滚端点 `POST /admin/models/evaluate`、`POST /admin/models/rollback`、`GET /admin/models/evaluations` 均为 admin；未达标不会修改默认模型/模板，激活前记录 previous 可回滚，最近 20 次仅保留结构化摘要且审计不含密钥。本机真实模型演练在二次门禁 5/6 时正确拒绝切换，验证了“未达标不全量切”。
 
 | 预算/状态 | 行为 | 值班动作 |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（177 项，21 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、启动 PostgreSQL 16(pgvector)+Redis+worker/beat+Web+API+Nginx 整套栈，完成迁移/种子、浏览器核心页面、渠道审批/规则选择、Celery 真实任务投递与 API 集成验证（详见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：Playwright Chromium 在内置镜像中的下载（本机受限网络下改用 `INSTALL_PDF_BROWSER=0` 构建，PDF 由本机 Chromium 单独验证）、生产 TLS、真实 IdP/渠道凭据、备份恢复与容量。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（234 项，26 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、在 production 模式下以自签证书实际验证 Nginx TLS（HTTP 301、TLS 1.2/1.3、HSTS、HTTP/2、Secure Cookie、Nginx 双协议健康检查），完成 PostgreSQL 16(pgvector) 迁移/种子、Redis/Celery 真实任务投递、镜像内 Debian 系统 Chromium 真实导出 PDF、真实 `pg_dump`→全新 PostgreSQL→恢复后 API 登录/读取、50 万原文容量测试及三宽度/主题/键盘浏览器回归（证据见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：真实企业 IdP/LDAP/渠道凭据与网络、公信证书链、生产备份调度与 RPO/RTO 口径、队列故障注入及目标容量。
 
 ## 1. 前置条件
 
@@ -48,6 +48,7 @@ docker compose -f infra/docker-compose.yml down -v         # 删除数据卷（�
 | `FSR_HTTP_PORT` / `FSR_HTTPS_PORT` | 按网关与防火墙调整；不要将 8000/3000/5432/6379 暴露公网 |
 | `FSR_AUTH_LOCAL_ENABLED` | 至少保留一种可用登录方式；关闭后 `/api/v1/auth/providers` 返回 `local=false`，`/api/v1/auth/login` 返回 403 `LOCAL_LOGIN_DISABLED`；关闭前必须确认 OIDC 已可用 |
 | `FSR_OIDC_*` | 默认关闭；启用需 `FSR_OIDC_ENABLED=true` 且 issuer、client_id、client_secret 齐全；配置 `FSR_OIDC_REDIRECT_URI`（默认按请求来源拼 `/api/v1/auth/oidc/callback`）、允许邮箱域名、管理员角色名与 `email_verified` 策略；**须先在真实 IdP 联调后再启用**，并保留本地管理员兜底 |
+| `FSR_DIRECTORY_ENABLED` / `FSR_LDAP_*` | 默认关闭；启用目录同步需配置 LDAP URL、bind DN、`FSR_LDAP_BIND_PASSWORD_REF`（仅 `env:`/`dsh:`/`file:` 引用）、base DN 与用户过滤器；`FSR_LDAP_SCOPE_MAPPINGS` 为组→范围成员/角色映射 JSON（仅 employee/analyst/reviewer/team_lead）；全局 admin 仅由显式 `FSR_LDAP_ADMIN_GROUP` 授予。建议 `ldaps://` 并校验证书；未配置时 `/directory/sync` 返回 503 |
 | `FSR_MODEL_*` | 未配置或保持 `FSR_MODEL_ENABLED=false` 时使用离线规则抽取；启用真实 OpenAI 兼容网关须配置 provider、base_url、model、凭据引用（`env:`/`dsh:`/`file:`），并把网关域名加入出站白名单 |
 | `FSR_EXTERNAL_DELIVERY_ENABLED` | 默认 `false`；与运行时策略 `outbound.externalDeliveryEnabled` 为 AND 关系，任一项为 false 均不外部发送/测试；发送还要求渠道已审批、已启用、目标在出站白名单且凭据引用可解析。适配器已覆盖飞书/企业微信/钉钉/Bark/通用 Webhook/SMTP 邮件，生产开启前须用测试渠道验证真实凭据与回执 |
 
@@ -110,15 +111,15 @@ docker compose -f infra/docker-compose.yml exec -e FSR_DEMO_DATA=1 api \
 
 | 能力 | 当前基线 | 接入要求 |
 | --- | --- | --- |
-| OIDC / SSO | 已实现授权码 + PKCE 登录闭环：discovery/端点覆盖、state/nonce 防重放、JWKS 验签（RS256/ES256）、iss/aud/sub/email_verified 校验、邮箱域名限制、自动开通/已验证邮箱绑定、角色映射与禁用用户拒绝，审计脱敏；未配置时登录页不显示入口且接口明确返回不可用 | 需对接真实 IdP，验证回调地址、租户/离职成员拒绝与审计脱敏（AC-05）；**需环境联调** |
-| LDAP / 企业目录同步 | **尚未实现**，界面明确不可用 | 需企业目录与同步策略后另立实现 |
-| 外部模型网关 | 默认关闭；已实现 OpenAI 兼容网关（`opencode-go`/`openai-compatible`）、凭据引用、预算控制、失败降级 `offline-rules`，并已用凭据引用实测问答、模型化事件分析与影响生成 | 生产启用前按实际提供方验证连通性、预算与模型评测/切换流程（AC-53）；**需环境联调** |
-| 外部通知渠道（飞书/企业微信/钉钉/Bark/通用 Webhook/SMTP 邮件） | 已实现真实适配器与重试/unknown 状态机；必须同时满足渠道审批、启用、外部投递总开关与运行时策略、出站白名单；地址与密钥用引用，响应/回执/审计不泄漏秘密，不伪造成功 | 需真实渠道凭据、真实断网/回执演练与生产网络验证；**需环境联调**（AC-42） |
+| OIDC / SSO | 已实现授权码 + PKCE 登录闭环：discovery/端点覆盖、state/nonce 防重放、JWKS 验签（RS256/ES256）、iss/aud/sub/email_verified 校验、邮箱域名限制、自动开通/已验证邮箱绑定、角色映射与禁用用户拒绝，审计脱敏；已用**真实本地 HTTP IdP**（discovery/authorize/token/jwks、PKCE、真实 RS256 验签）覆盖成功登录、绑定、重放、停用用户、错误 iss/aud/nonce/域名与 token/discovery 故障。未配置时登录页不显示入口且接口明确返回不可用 | 需按企业 IdP 配置 issuer/client/回调地址并验证租户、MFA、离职成员与时钟偏差（AC-05）；**生产 IdP 配置待环境联调** |
+| LDAP / 企业目录同步 | 已实现 `POST /directory/sync`：绑定密码引用解析、分页搜索、用户创建/邮箱绑定/冲突跳过、组→scope 成员与角色 reconcile、显式 admin 组、AD 禁用位、离职用户完整停用（会话/任务/投递）与空目录保护、dryRun、max_users 限制、单事务与脱敏审计；27 项 MOCK_SYNC 测试通过 | 需按企业 LDAP/AD 配置 `ldaps://`、属性名、分页、`memberOf`/嵌套组策略与 CA 信任；**真实目录联调待环境** |
+| 外部模型网关 | 默认关闭；已实现 OpenAI 兼容网关（`opencode-go`/`openai-compatible`）、凭据引用、预算控制、失败降级 `offline-rules`，并用凭据引用实测问答、事件分析与影响生成；AC-53 固定评测集、`strict-v1`/`strict-v2` 模板对比、阈值与零安全失败门禁、激活与回滚已实现（API + `scripts/evaluate_models.py`） | 生产启用前按实际提供方验证连通性、预算口径与候选模型/模板；评测结果与门禁已支持真实模型运行 |
+| 外部通知渠道（飞书/企业微信/钉钉/Bark/通用 Webhook/SMTP 邮件） | 已实现真实适配器与重试/unknown 状态机；真实 loopback HTTP/Socket 演练覆盖 503→retry_wait→恢复、服务端接收后断连→unknown 不重试、请求内容与 httpx 日志脱敏；必须同时满足渠道审批、启用、外部投递总开关与运行时策略、出站白名单；地址与密钥用引用，响应/回执/审计不泄漏秘密，不伪造成功 | 需用真实第三方渠道凭据与生产网络验证签发回执与幂等查询；**第三方账号配置待环境联调**（AC-42 本地真实传输已验证） |
 | 真实采集源 | 仅 `FSR_ALLOWED_OUTBOUND_HOSTS` 白名单内的公网地址可抓取；默认空=全部失败并累计健康失败 | 部署方按许可与授权配置来源与白名单 |
 
 ## 8. 备份与恢复
 
-> 当前仓库的 `POST /backups` 生成应用级逻辑备份清单（JSON：schema 版本、表计数等元数据，不含业务数据）并记录 SHA-256；`POST /restore-drills` 与 worker `run_restore_drill` 会以非破坏性方式校验该清单文件的存在、大小、SHA-256、JSON、schema 与 `backupId`，**不执行恢复或覆盖数据，也不自动执行 pg_dump/文件归档**；生产完整数据库备份需由部署方定时任务执行，并定期做隔离恢复演练。
+> 当前仓库的 `POST /backups` 生成应用级逻辑备份清单（JSON：schema 版本、表计数等元数据，不含业务数据）并记录 SHA-256；`POST /restore-drills` 与 worker `run_restore_drill` 会以非破坏性方式校验该清单文件的存在、大小、SHA-256、JSON、schema 与 `backupId`，**不执行恢复或覆盖数据，也不自动执行 pg_dump/文件归档**；生产完整数据库备份需由部署方定时任务执行，并定期做隔离恢复演练。下表“备份/恢复”的实测在本地隔离栈执行：`pg_dump -Fc` 0.288 秒、207,768 字节、SHA-256 `2688194a…`；恢复到全新 PostgreSQL 16(pgvector) 1.74 秒，alembic 版本与 users/posts/events/evidence/reports/audit_logs 计数逐项一致；恢复后的 API 5.62 秒就绪，登录与事件/报告读取 200（隔离项目已清理）。
 
 **备份（示例，在仓库根目录）**：
 
@@ -174,10 +175,11 @@ python3 -m venv .venv
 
 npm ci --prefix apps/web
 npm --prefix apps/web run dev                                    # http://127.0.0.1:3000
-.venv/bin/python -m playwright install chromium                  # PDF 导出所需浏览器（API 镜像已内置）
+# 本地 macOS/Linux 联调 PDF 可用 Playwright 自带浏览器；容器镜像改用 Debian 系统 Chromium。
+.venv/bin/python -m playwright install chromium
 ```
 
-- Compose 的 API 镜像默认执行 `playwright install --with-deps chromium`；若构建环境无法访问 Playwright CDN 或不需要 PDF，可设 `INSTALL_PDF_BROWSER=0` 构建（如 `INSTALL_PDF_BROWSER=0 docker compose ... build api`），此时 PDF 导出明确返回 503 `PDF_RENDERER_UNAVAILABLE`，Markdown/CSV/HTML 仍可用。
+- Compose 的 API 镜像默认通过 Debian 软件源安装 `chromium`、`fonts-noto-cjk`、`fonts-liberation`（不依赖 Playwright CDN），运行时优先使用 `FSR_CHROMIUM_EXECUTABLE` 或 `/usr/bin/chromium`；若不需要 PDF，可设 `INSTALL_PDF_BROWSER=0` 构建（如 `INSTALL_PDF_BROWSER=0 docker compose ... build api`），此时 PDF 导出明确返回 503 `PDF_RENDERER_UNAVAILABLE`，Markdown/CSV/HTML 仍可用。
 - 或一键：`bash scripts/dev-up.sh`（使用 `.venv`、SQLite 默认 `./data/fsr.sqlite3`，同时启动 API 与 Web；`FSR_API_BASE_URL` 默认指向本地 API）。
 - 本地 `.env` 可选（仓库根或进程环境）；不设时使用后端默认值（SQLite、`offline-rules`、无外网、无外部渠道）。
 - 校验：`bash scripts/verify.sh`（后端 pytest、前端 typecheck/build、worker 语法、shell 语法、Compose 配置）。
@@ -185,10 +187,11 @@ npm --prefix apps/web run dev                                    # http://127.0.
 
 ## 12. 已知未在本地验证 / 待联调项
 
-- 生产环境 TLS 配置（`infra/nginx-tls.conf.example` 未实际加载测试）；本地隔离栈已验证 Nginx 挂载配置与 HTTP 路由、PostgreSQL 16/pgvector 迁移与种子、Redis/Celery worker/beat 及真实任务消费。
-- API 镜像内置 Chromium 的构建（本机默认安装因 Playwright CDN 网络不可达未完成；已改用 `INSTALL_PDF_BROWSER=0` 完成镜像与栈验证，PDF 渲染依赖与主机 Chromium 已验证）。
-- OIDC 真实 IdP 联调、LDAP/企业目录同步、真实通知渠道凭据与断网回执演练、真实公网来源采集（受白名单与授权约束）。
-- 真实模型网关已用当前环境凭据完成本地连通与问答实测；生产提供方的预算计费口径与 AC-53 模型评测切换仍需验证。
+- 自签证书下的生产模式 TLS 已实际验证（`infra/nginx-tls.conf.example` 挂载、TLS 1.2、HTTP→HTTPS 301、HSTS、HTTP/2、Secure Cookie、Nginx 双协议健康检查）；公信 CA 证书链、外部负载均衡与标准 443 端口重定向未在本机验证。注意 TLS 示例的 301 使用 `$host`（不含端口），仅在标准 443 对外端口直接适用，非标准 HTTPS 端口需调整公开 URL/重定向。
+- 镜像内系统 Chromium + 中文字体已构建成功，容器内真实 PDF 导出已验证（直接渲染 40,081 字节、生产模式栈导出 259,817 字节，均为 `%PDF-`）；`INSTALL_PDF_BROWSER=0` 时明确 503。
+- 企业 OIDC IdP、LDAP/AD 租户真实数据、真实第三方通知渠道账号与生产网络仍待部署环境联调；本地已用真实 HTTP IdP、真实 loopback 断网 Socket 与 MOCK_SYNC/单元测试覆盖协议与故障路径；真实公网来源采集（受白名单与授权约束）仍需按来源配置。
+- 真实模型网关已用当前环境凭据完成本地连通、问答、事件分析与固定评测集运行；AC-53 门禁在真实模型复评未达阈值时正确阻止切换，生产提供方预算口径需按实际账号核对。
+- 容量测试已在 500,000 条原文上记录结果（`/feed` 0.27–1.18s、`/search` 1.0–2.2s、50 并发 100 请求 0 错误、最慢批次 p95≈7.6s；本地 Docker 环境，不等同生产容量承诺）；`pg_dump` 隔离恢复演练已实测，生产备份调度、真实 RPO/RTO 与 AC-55 队列故障注入仍需目标环境执行。
 - 代理头信任范围：当前 `uvicorn --proxy-headers` 信任所有来源（仅因 API 端口不对外暴露）；若改变网络拓扑需通过 `FSR_FORWARDED_ALLOW_IPS` 限制为实际反向代理地址。生产 HTTPS 下会话 Cookie 按策略带 `Secure`，仍须确认网关传递 `X-Forwarded-Proto`。
-- 容量指标（50 并发、50 万资讯）、备份自动化与实测 RPO/RTO、队列故障恢复与可访问性回归（AC-55～57）。
+- 队列故障恢复/超时重领（AC-55）、生产备份调度与真实 RPO/RTO 承诺；可访问性已通过 390/768/1440 三宽度、深浅主题与键盘冒烟，仍需人工无障碍/读屏复核。
 - 详见 [`docs/acceptance-status.md`](acceptance-status.md)。

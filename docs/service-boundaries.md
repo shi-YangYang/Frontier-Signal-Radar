@@ -60,7 +60,7 @@ scripts/                   初始化、演示数据、验证脚本
 ### 3.3 模型网关与问答（F09/F10）
 
 - 真实模型网关已实现 OpenAI 兼容 `POST /chat/completions` 适配（`apps/api/app/services/model_gateway.py`）：支持 `openai-compatible`、`opencode-go`（自动附加 `x-opencode-session` 会话头）等提供方；部署开关 `FSR_MODEL_ENABLED` 为安全门，运行中心默认模型在其开启时覆盖 provider/model/base URL/凭据引用。凭据只接受引用（`env:` / `dsh:` 本地 / `file:`），在调用时解析，不写入日志、审计、API 响应或仓库；未配置、凭据不可用、超时/失败或输出校验不通过时明确降级为离线规则摘要（`degraded=true`、给出原因），不伪造成功。
-- 问答输出经服务端二次校验：仅允许当前身份可读且非 `link_only` 的证据；`basis`/`citations` 至少各一条；`evidenceId` 必须来自本次候选集；引文片段必须逐字出现在对应证据；金额/日期等关键数字必须见于被引证据；非法 JSON/未知证据/数字不符时最多一次修复重试，仍失败则降级为离线摘要。记录模型、token、估算/上游成本、耗时与校验结果，受每日预算 80%/100% 门控；当前不自动切换提供方，真实模型评测切换流程（AC-53）仍待实现。
+- 问答输出经服务端二次校验：仅允许当前身份可读且非 `link_only` 的证据；`basis`/`citations` 至少各一条；`evidenceId` 必须来自本次候选集；引文片段必须逐字出现在对应证据；金额/日期等关键数字必须见于被引证据；非法 JSON/未知证据/数字不符时最多一次修复重试，仍失败则降级为离线摘要。记录模型、token、估算/上游成本、耗时与校验结果，受每日预算 80%/100% 门控；AC-53 固定评测集（6 样本）、`strict-v1`/`strict-v2` 模板对比、阈值+零安全失败门禁、激活/回滚已实现（`model_eval.py` 与 admin API/CLI），未达标不全量切换。
 - 抽取/影响模板严格按 `packages/contracts/analysis.schema.json`；服务端校验证据 ID 存在可读、片段支持、事实/推断分离、数值/单位/币种一致；无支持事实返回空 facts + 非空 unresolved；校验失败有限重试（结构修复仅 1 次）后降级。
 - 模型化事件增强（`ai_enrichment`）：`POST /events/{id}/analysis` 生成摘要/事实/影响/未决提案，`POST /events/{id}/impacts/generate` 按画像生成条件化影响；仅使用可读且非 `link_only` 证据，校验字段非空、证据属于候选集、关键数字/日期一致，最多一次修复，失败降级离线规则并记录 `AnalysisRun`；结果不自动修改事件或发布。画像过期返回 409，预算暂停返回 503，无权限统一 404 且不将受限证据发送给模型。
 - 问答：解析时间/范围/实体并回显；按当前身份过滤后全文与可选向量各取 30，RRF `Σ1/(60+rank)`，按事件/出处去重，最多 8 个授权片段；无向量仅全文。输出短答、依据、分歧与缺口、截至时间，逐条引文到证据版本与定位；无证据拒答，不改用未授权互联网；追问重新检索授权；历史私有；调用/输出做预算与用量记录（80% 警告、100% 暂停非必要分析）；来源文本只当资料，不执行其中指令。
@@ -85,6 +85,7 @@ scripts/                   初始化、演示数据、验证脚本
 
 - 密码使用 scrypt（不可用时显式版本化 PBKDF2）哈希；会话令牌仅存以 `FSR_SECRET_KEY` 为密钥的 HMAC-SHA256 哈希，轮换密钥使现有会话失效；Cookie `HttpOnly/SameSite=Lax`，`Secure` 在 `FSR_ENV=production` 且运行时策略开启时设置；变更请求校验 CSRF 双提交令牌。登录限流；错误不透露用户是否存在。`FSR_AUTH_LOCAL_ENABLED=false` 时登录接口返回 403 `LOCAL_LOGIN_DISABLED`，providers 同步返回 `local=false`。
 - 本地账号首管理员必须显式提供 `FSR_ADMIN_PASSWORD`（或由 `scripts/create_admin.py` 交互读取），日志不打印初始密码；`FSR_ALLOW_DEFAULT_ADMIN=1` 不会回退演示口令，缺少显式密码时跳过并记录非敏感警告。禁止停用/删除最后一个有效管理员；停用用户递增 policyVersion、撤销全部会话、取消排队/运行中生成任务与待发投递、转交待办、写审计，以上在同一数据库事务提交，异常整体回滚。
+- LDAP 企业目录同步：`POST /directory/sync` 仅 admin，未配置先返回 503；凭据仅接受 `env:`/`dsh:`/`file:` 引用，分页拉取并先校验 `ldap_max_users`，按 `(issuer, subject=规范化 DN)` 创建/绑定、邮箱冲突跳过、已停用不重启用；组→scope 成员/角色按显式映射 reconcile（仅映射 scope/role，保留其他手工权限），全局 admin 仅由 `ldap_admin_group` 授予；离职用户复用停用服务清理会话/任务/待发投递；空目录保护防止批量停用；`dryRun`、单事务与脱敏审计已实现。
 - 查询计数/排序/缓存/检索/分页前统一应用授权过滤；无读权对象用 404 语义，不泄漏标题/所在团队。
 - 审核能力按范围绑定：只有目标 scope 或其祖先 scope 的 reviewer/team_lead 成员（或显式 `review:decide` Grant allow）且对 Review 与目标对象本身具有读权时才可列出/读取/裁决；管理员运维身份不自动读取受限项目 Review，auditor 仅通过脱敏审计查看。审核提案创建与裁决均重新解析并鉴权目标报告/版本/画像/事件/证据，拒绝跨范围引用与生效。
 - 报告版本（含当前/旧版）逐版本按 audience scope/classification 重新鉴权；旧版入口不返回无权查看的当前版本正文或标识。线程历史逐答案重新鉴权，撤权答案不出现在 `/threads`、`/threads/{id}` 的问题/答案正文中；无可读答案的线程不返回或 404。
@@ -101,7 +102,7 @@ scripts/                   初始化、演示数据、验证脚本
 
 | 能力 | 本地/测试 | 生产配置 |
 | --- | --- | --- |
-| 身份 | 本地账号 + 测试冻结时钟；OIDC 用模拟 IdP/JWKS 测试 | OIDC 授权码 + PKCE 已实现，配置 issuer/client_id/secret 后启用；LDAP/公司目录同步尚未实现，未配置明确不可用 |
+| 身份 | 本地账号 + 测试冻结时钟；OIDC 用单元 mock 与真实 loopback HTTP IdP 测试；LDAP 用 ldap3 MOCK_SYNC 测试 | OIDC 授权码 + PKCE 已实现，配置 issuer/client_id/secret 后启用；LDAP 企业目录同步已实现（绑定密码引用、组→scope 映射、离职停用、空目录保护），未配置明确返回 503 |
 | 模型 | 离线规则摘要回退；测试用 mock；真实网关已用凭据引用本地实测 | `FSR_MODEL_*` 指向 OpenAI 兼容企业网关；凭据仅存引用，出站白名单与预算门控 |
 | 渠道 | 站内通知 + 适配器 mock/模拟 HTTP/SMTP 测试 | 飞书/企业微信/钉钉/Bark/通用 Webhook/邮件，凭据引用 + 审批/启用 + 外部投递双重开关 + 出站白名单 |
 | 采集 | RSS/人工提交 + 测试源；Mock HTTP 服务 | 授权 API/供应商/获准网页差异；出站白名单与 SSRF 防护 |

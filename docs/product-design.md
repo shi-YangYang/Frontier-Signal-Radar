@@ -17,7 +17,7 @@
 
 - **信息分类**：`ai_dev` 人工智能与开发工具、`hardtech` 硬科技与前沿科学、`product_business` 产品与商业、`industry` 我的行业（可编辑）。
 - **核心对象**：来源分组（Source Pack）负责组织来源；专题（Topic）组织研究问题与事件；订阅规则（Rule）决定何时通知谁；原始资讯（Post）/事件（Event）/影响分析（Impact）各自有版本与权限。三者不互相替代。
-- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 177 项 API 测试（21 个测试模块）已落地；真实模型问答/事件分析/影响生成、78 个来源目录与实时爬取脚本、六类外部通知适配器、报告模板/计划/HTML+PDF 导出、运维投递与指标接口、OIDC 授权码 + PKCE 登录均已实现；隔离 Compose 栈（PostgreSQL 16 + Redis/Celery + Nginx/Web/API）已实际构建启动并通过迁移、种子、真实任务投递与浏览器冒烟；真实 IdP、真实渠道凭据、LDAP/目录同步、生产 TLS、镜像内 Chromium、备份恢复、容量与 AC-53 模型评测仍需环境联调或尚未完成。
+- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 234 项 API 测试（26 个测试模块）已落地；真实模型问答/事件分析/影响生成/AC-53 评测门禁、78 个来源目录与实时爬取脚本、六类外部通知适配器与真实断网回执、报告模板/计划/HTML+PDF（镜像内系统 Chromium）、运维投递与指标接口、OIDC 授权码 + PKCE（本地真实 HTTP IdP）、LDAP 企业目录同步、真实 `pg_dump` 隔离恢复、TLS 生产模式、50 万原文容量与三宽度/主题/键盘回归均已实现或本地验证；企业真实 IdP/LDAP 数据与渠道凭据、AC-55 队列故障注入和生产容量需部署环境联调。
 
 ## 1. 产品定位与体验目标
 
@@ -133,7 +133,7 @@
 | 用户/角色/策略/渠道/模型/备份 | — | — | 团队内成员管理 | ✓ | 只读审计/运行中心 |
 | 导出/下载 | 按受众范围 | 按受众范围 | 按受众范围 | 不绕过范围 | 审计导出记录元数据 |
 
-> 当前实现：本地账号/会话/CSRF、scope/classification、Grant/ObjectACL、policyVersion、管理员/审计边界与审核目标重鉴权已由测试覆盖；OIDC 授权码 + PKCE 登录闭环、JWKS/issuer/audience/nonce/email_verified 校验、邮箱绑定与自动开通已实现并测试；真实 IdP 与 LDAP/目录同步仍待环境联调。
+> 当前实现：本地账号/会话/CSRF、scope/classification、Grant/ObjectACL、policyVersion、管理员/审计边界与审核目标重鉴权已由测试覆盖；OIDC 授权码 + PKCE、JWKS/issuer/audience/nonce/email_verified 校验、邮箱绑定/自动开通已通过单元测试与真实本地 HTTP IdP 闭环；LDAP 企业目录同步（凭据引用、组→scope 映射、离职停用、空目录保护）已实现并通过 ldap3 MOCK_SYNC 27 项测试；企业真实 IdP/LDAP/AD 配置仍需部署环境联调。
 
 ## 4. 页面与板块详细设计
 
@@ -146,7 +146,7 @@
 - **状态**：OIDC 未配置时明确显示“未启用”而非可点击假按钮；账号禁用/无权限统一提示；网络错误可重试；CSRF 由客户端 cookie 自动携带。
 - **数据/接口**：`POST /auth/login`、`GET /auth/providers`、`GET /auth/me`、`POST /auth/logout`；本地账号密码哈希（scrypt/PBKDF2），会话令牌仅存 HMAC-SHA256 摘要，HttpOnly/SameSite=Lax Cookie，生产按策略加 Secure。
 - **权限**：仅已启用且 active 账号；无公开注册（默认，策略字段被拒绝）；管理员初始化走 `scripts/create_admin.py` 或显式 `FSR_ADMIN_PASSWORD`，不会回退公开演示口令。
-- **差距**：真实 OIDC 回调/租户校验未联调；无找回密码流程（企业/本地管理员重置）。
+- **差距**：本地真实 HTTP IdP 闭环已通过，企业真实 IdP 的租户/MFA/时钟/证书配置仍需部署环境联调；无找回密码流程（企业/本地管理员重置）。
 
 ### 4.2 新用户引导 `/start`
 
@@ -275,7 +275,7 @@
 - **状态**：模型未配置/调用失败/输出校验失败显示原文与离线摘要；预算用尽返回 503 `MODEL_BUDGET_EXHAUSTED`，关键词检索与人工报告继续可用；无证据返回拒答；私有历史删除后不可恢复；来源 prompt 注入不触发工具/发信/扩权。
 - **数据/接口**：`POST /answers {question, threadId?, filters?, evidenceIds?, model?}`、`GET /answers/{id}`、`GET /threads`、`GET /threads/{id}`、`DELETE /threads/{id}`、`GET /jobs/{id}`、`POST /jobs/{id}/cancel`；`GET/POST /admin/models` 配置模型引用（禁止明文 key）；真实网关实现见 `docs/model-integration.md`。
 - **权限**：按当前用户与 scope/classification/对象 ACL 双重鉴权；问答历史私有（仅 owner），撤权/删除后列表与详情均不返回旧内容；管理员无权限不能读取提问/答案。
-- **当前基线**：真实 OpenAI 兼容模型网关（`opencode-go`/`openai-compatible`）已接入并实测（`deepseek-v4.1-flash` 引用证据回答）；引文/数字校验、一次修复、降级、预算、私有历史、撤权再鉴权均已有测试；问答答案卡支持“转为报告草稿”（生成草稿后定位到 `/reports`）；逐 token 流式输出尚未实现，AC-53 模型评测切换待办。
+- **当前基线**：真实 OpenAI 兼容模型网关（`opencode-go`/`openai-compatible`）已接入并实测；引文/数字校验、一次修复、降级、预算、私有历史、撤权再鉴权均已测试；问答答案卡支持“转为报告草稿”；AC-53 固定评测集（6 样本）、strict-v1/strict-v2 模板对比、阈值+零安全失败门禁、激活/回滚已实现并经 mock 测试与真实模型 CLI 验证（复评未达标时拒绝切换）；逐 token 流式输出尚未实现。
 
 ### 4.14 通知中心 `/inbox`
 
@@ -320,7 +320,7 @@
 - **状态**：草稿自动保存与版本冲突提示（保留本地输入）；未审/已发/已撤回/已更正状态徽章；无权限受众内容不进入审核预览；发布失败显示具体受阻证据。
 - **数据/接口**：`GET/POST /reports`、`GET/PATCH /reports/{id}`、`POST /reports/{id}/actions {action: submit|approve|reject|publish|withdraw|correct,...}`、`GET/POST/PATCH/DELETE /templates`（被引用删除返回 409 `TEMPLATE_IN_USE`）、`GET/POST/PATCH/DELETE /schedules`、`POST /schedules/{id}/run`、`POST /exports {editionId,format}`（`markdown|csv|html|pdf`）、`GET /exports`、`GET /exports/{id}/download`；`POST /reports` 支持 `templateId/sections/inputRefs`；修订/审批审计与通知。
 - **权限**：报告属于 scope/classification；作者/审批人/受众三者分离校验；导出仅授权用户，范围随撤权实时重算；管理员不自动读取受限正文。
-- **当前基线**：报告草稿/提交/审批/发布/撤回/更正/版本/受众校验/定时防重、定时计划修改/删除/立即生成、模板 CRUD 与选择、Markdown/CSV/HTML/PDF 导出（HTML 转义、水印、CSV 防注入、撤权后下载再鉴权、导出历史）已实现并测试；`/reports` 前端已接入模板管理、计划面板与导出面板；PDF 通过 Playwright Chromium 渲染且已本地实测；富文本章节拖拽、逐字符版本对比与真实邮件外发未接入。
+- **当前基线**：报告草稿/提交/审批/发布/撤回/更正/版本/受众校验/定时防重、定时计划修改/删除/立即生成、模板 CRUD 与选择、Markdown/CSV/HTML/PDF 导出（HTML 转义、水印、CSV 防注入、撤权后下载再鉴权、导出历史）已实现并测试；`/reports` 前端已接入模板管理、计划面板与导出面板；PDF 使用本机 Playwright 浏览器或容器内 Debian 系统 Chromium+中文字体渲染，已在真实镜像与生产模式栈实测；富文本章节拖拽、逐字符版本对比与真实邮件外发未接入。
 
 ### 4.18 提交情报 `/submit`
 
@@ -371,7 +371,7 @@
 - **状态**：未配置 OIDC/LDAP 明确不可用；策略值不合法 422 并标字段；外部渠道未审批不能测试/发送；演示数据开关下次启动/种子生效，不即时创建/删除数据；配置错误回滚并保留输入。
 - **数据/接口**：`GET/PATCH /admin/policies`、`GET/POST /admin/channels`、`PATCH /admin/channels/{id}`（审批/启用/停用，外部渠道启用前须审批，撤销审批自动停用，写审计）、`POST /admin/channels/{id}/test`、`GET/POST /admin/models`、`GET /scopes`、成员/用户管理接口、`/admin/settings`；策略 runtime 读取：retention（worker）、model budget（问答/事件分析）、external delivery（AND env 门）、cookie Secure、demoData。
 - **权限**：系统设置仅 admin（审计员只读脱敏）；团队负责人仅成员角色范围内管理，不可授予全局 admin；模型/渠道/凭据引用不回显密钥；不修改真实生产环境除非部署授权。
-- **当前基线**：策略 diff/运行时读取/模型凭据引用/渠道审批生命周期（审批、启用、停用、撤销审批）/用户/根范围管理/审计号已实现；`/admin/settings` 支持六类外部渠道审批与启停按钮、按渠道类型展示配置引用示例与错误提示；OIDC 配置与登录闭环已实现，真实 IdP、LDAP/目录同步与真实渠道凭据仍待环境联调；复杂策略 JSON 可经 API。
+- **当前基线**：策略 diff/运行时读取/模型凭据引用/AC-53 模型评测/回滚端点/渠道审批生命周期（审批、启用、停用、撤销审批）/用户/根范围管理/审计号已实现；`/admin/settings` 支持六类外部渠道审批与启停按钮、按渠道类型展示配置引用示例与错误提示；OIDC 与 LDAP 企业目录同步已实现，企业真实 IdP/LDAP/AD 与第三方渠道凭据仍待部署环境联调；复杂策略 JSON 可经 API。
 
 ### 4.24 运行中心 `/admin/ops`
 
@@ -380,7 +380,7 @@
 - **状态**：依赖不可用/降级明确显示（Redis/模型/外部渠道）；未知投递不自动重发并提示人工核对；无数据空态；不展示假统计。
 - **数据/接口**：`GET /ops/health`、`GET /ops/metrics`、`GET /ops/metrics/prometheus`、`GET /ops/deliveries`（`state` 过滤、脱敏错误与 targetKey）、`GET /audit`、`GET /usage`、`GET /jobs`、`GET /jobs/{id}`、`POST /jobs/{id}/cancel`、`GET/POST /backups`、`GET/POST /restore-drills`、`GET /deliveries/{id}`、`POST /deliveries/{id}/retry`；仅 admin/auditor 可访问运维接口。
 - **权限**：admin/auditor；管理员可查故障与脱敏审计，但不因运维身份读取受限正文/私人提问/密钥；审计结果脱敏；死信重试不绕过权限与审批。
-- **当前基线**：健康/审计/用量/预算/团队隐藏/备份记录/恢复演练/Job 状态/投递状态已实现并有测试；新增 `ops/deliveries` 脱敏投递列表与 `ops/metrics`/`ops/metrics/prometheus` 指标导出（事件/原文/来源/投递/任务/审计/模型预算/备份/队列降级），`/admin/ops` 已接入指标摘要与投递重试面板；真实 `pg_dump`/恢复、完整外部监控告警接入、限速重放 UI 与真实队列联调待环境。
+- **当前基线**：健康/审计/用量/预算/团队隐藏/备份记录/恢复演练/Job 状态/投递状态已实现并有测试；`ops/deliveries` 脱敏投递列表与 `ops/metrics`/`ops/metrics/prometheus` 指标导出、前端指标摘要与投递重试面板已实现；应用级备份清单工件完整性校验、写入失败不伪报完成、真实 `pg_dump` 隔离恢复演练（RTO≈7.36s、计数一致、恢复后 API 可用）已本地实测；生产备份调度、完整外部监控告警接入与 AC-55 队列故障注入待环境。
 
 ## 5. 关键跨板块流程
 
@@ -445,7 +445,7 @@
 
 | F | 能力 | 主要页面 | 关键 API / 模块 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| F01 | 组织、登录与权限 | `/login`、`/me`、管理设置成员 | auth/oidc/policy、`/auth/*`、`/me`、`/scopes`、members | 本地账号/CSRF/范围/密级/审核隔离已测；OIDC 授权码 + PKCE 已实现并测试，真实 IdP 与 LDAP 待联调 |
+| F01 | 组织、登录与权限 | `/login`、`/me`、管理设置成员 | auth/oidc/directory/policy、`/auth/*`、`/me`、`/scopes`、members | 本地账号/CSRF/范围/密级/审核隔离已测；OIDC 授权码 + PKCE 与真实本地 HTTP IdP 闭环、LDAP 企业目录同步（27 项 MOCK_SYNC）已实现并测试；企业 IdP/LDAP/AD 部署配置待联调 |
 | F02 | 信息源、分组与采集 | `/admin/sources`、`/watch` | `/sources*`、`/packs*`、workers poll_source、目录/爬取脚本 | 试取/补采/健康/worker/78 源目录/实时爬取已实现；真实外部源按白名单与条款配置 |
 | F03 | 标准化、翻译、摘要 | `/events/:id`、`/admin/sources` | collect.py、search 索引、AnalysisRun、ai_enrichment | 原文版本/许可/指纹已测；真实模型事件分析（摘要/事实提案，`POST /events/{id}/analysis`）与影响生成已接；自动翻译待接 |
 | F04 | 跨源事件与纠错 | `/events/:id`、`/admin/review` | events、reviews、scoring、EventMapping | 归并/修订/纠错/合并拆分/撤稿依赖/冲突状态已实现测试 |
@@ -454,23 +454,23 @@
 | F07 | 专题、企业与竞品 | `/topics/:id`、`/competitors`、`/entities/:id` | topics/entities/monitors/compare | 实体/专题/监控/对比/差异已实现；自动消歧与页面自动抽取待增强 |
 | F08 | 趋势雷达 | `/trends` | `/trends`、TrendSnapshot | 计算/缺口/加速/下钻/图表+数据表已实现测试 |
 | F09 | 公司/团队影响分析 | `/events/:id` impacts、`/team` 画像 | profiles/impacts/ProfileRevision、ai_enrichment | 画像版本/复核/过期/范围隔离/模型化影响生成（证据/数字校验、一次修复、降级与 AnalysisRun）已实现并测试 |
-| F10 | 有引用的研究问答 | `/ask` | `/answers`、`/threads`、model_gateway | 真实模型已接入并实测；引文/数字校验/修复/降级/预算/私有历史/撤权已测；转报告草稿已接；流式与 AC-53 待做 |
+| F10 | 有引用的研究问答 | `/ask` | `/answers`、`/threads`、model_gateway、model_eval | 真实模型已接入并实测；引文/数字校验/修复/降级/预算/私有历史/撤权已测；转报告草稿、AC-53 固定评测集/模板/门禁/回滚已接并验证；流式输出待做 |
 | F11 | 规则与通知 | `/rules`、`/inbox` | `/rules*`、`/inbox`、deliveries、delivery service/worker/channel_adapters | 预演/静默/限额/去重/合并/回执/站内投递已测；六类外部渠道适配器、审批启停、规则→pending→worker 投递流已测，真实凭据联调待环境 |
 | F12 | 协作与行动 | `/events/:id` 评论/任务、`/tasks` | comments、tasks、TaskHistory | 限域评论/乐观锁/阻塞/结论依据/转交/复开已测；到期汇总 UI 待增强 |
-| F13 | 简报与报告 | `/reports` | reports/actions/templates/schedules/exports | 审阅/自审拦截/受众校验/版本/更正/定时防重/模板 CRUD/Markdown/CSV/HTML/PDF 导出/水印/撤权已测；富文本编辑与真实邮件外发待做 |
-| F14 | 治理与运营 | `/admin/review`、`/admin/ops`、`/admin/settings` | governance、ops_extra、audit、usage、backups | 审计脱敏/预算/小团队隐藏/备份演练记录/策略运行时/投递与 Prometheus 指标接口已测；真实 pg 备份与外部监控接入待联调 |
-| F15 | 运维与连续性 | `/admin/ops`、部署配置 | Compose/Nginx/Dockerfile/Alembic/CI/scripts | 隔离 Compose 整套栈已实际构建启动并验证 PostgreSQL 迁移/种子、Redis/Celery 投递、Nginx/Web/API 与浏览器冒烟；生产 TLS、备份恢复与容量待环境联调 |
+| F13 | 简报与报告 | `/reports` | reports/actions/templates/schedules/exports | 审阅/自审拦截/受众校验/版本/更正/定时防重/模板 CRUD/Markdown/CSV/HTML/PDF 导出/水印/撤权已测；镜像内系统 Chromium 经真实 PDF 导出验证；富文本编辑与真实邮件外发待做 |
+| F14 | 治理与运营 | `/admin/review`、`/admin/ops`、`/admin/settings` | governance、ops_extra、model_eval、audit、usage、backups | 审计脱敏/预算/小团队隐藏/备份完整性/策略运行时/投递与 Prometheus 指标接口已测；AC-53 评测/回滚已实现；真实 `pg_dump` 隔离恢复已演练；生产备份调度与外部监控接入待联调 |
+| F15 | 运维与连续性 | `/admin/ops`、部署配置 | Compose/Nginx/Dockerfile/Alembic/CI/scripts | production 模式自签 TLS、Secure Cookie、/HTTP2、双协议 Nginx 健康检查、镜像内 Chromium PDF、真实 Celery 投递、50 万容量、三宽度/主题/键盘、pg_dump 隔离恢复均已本地验证；AC-55 队列故障注入与生产容量/备份调度待环境 |
 
 ## 10. 当前差距与优先级
 
-**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成、78 源目录/69 默认源与实时爬取、六类外部通知适配器与规则投递流、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE 登录、Prometheus/投递运维接口、177 项后端测试（21 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
+**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成/AC-53 评测门禁、78 源目录/69 默认源与实时爬取、六类外部通知适配器与真实断网回执、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE（真实本地 HTTP IdP）与 LDAP 目录同步、Prometheus/投递运维接口、真实 `pg_dump` 隔离恢复、TLS 生产模式、镜像内系统 Chromium、500k 原文容量与三宽度/主题/键盘回归、234 项后端测试（26 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
 
 **待环境联调/后续迭代（按优先级）**：
-1. **P0 生产部署验证**：隔离 Compose 镜像构建/启动、PostgreSQL 16 + pgvector、Redis/Celery worker/beat 与浏览器冒烟已完成；仍需在生产环境验证 Nginx TLS、可访问 CDN 时镜像内置 Chromium 构建、真实备份/恢复 RPO/RTO 与容量压测。
-2. **P0 安全与身份**：真实 OIDC IdP 联调、LDAP/企业目录同步、权限矩阵回归、敏感动作再认证/审批引用、真实渠道密钥管理联调。
-3. **P1 外部投递与来源**：飞书/企微/钉钉/Bark/Webhook/邮件的真实凭据与断网回执演练、X 官方 API/Reddit OAuth/付费数据源、官网定价与竞品页结构化 diff（按条款授权）。
-4. **P1 AI 能力**：自动翻译、pgvector/中文全文索引、模型评测集与切换回退（AC-53）、流式输出与预算细化。
-5. **P2 产品体验**：报告富文本编辑与逐字符版本对比、浏览器级滚动保持与三屏宽/键盘无障碍回归、移动端细节、个人渠道绑定。
+1. **P0 生产部署验证**：隔离 Compose、PostgreSQL 16 + pgvector、Redis/Celery、自签 TLS、镜像内 Chromium、真实 `pg_dump` 隔离恢复、500k 容量与浏览器三宽度/主题/键盘回归已本地验证；仍需在生产环境验证公信证书链、目标硬件容量、生产备份调度/RPO/RTO 与 AC-55 队列故障注入。
+2. **P0 安全与身份**：OIDC 真实本地 HTTP IdP 闭环与 LDAP 企业目录同步（MOCK_SYNC）已完成；仍需企业实际 IdP/AD 的租户/MFA/CA/属性/嵌套组差异联调、真实渠道凭据、敏感动作再认证/审批引用与密钥管理演练。
+3. **P1 外部投递与来源**：本地真实 Socket 断网回执/503 恢复已测；仍需第三方真实账号凭据、生产网络与提供方回执查询演练；X 官方 API/Reddit OAuth/付费数据源、官网定价与竞品页结构化 diff（按条款授权）待接。
+4. **P1 AI 能力**：AC-53 固定评测集/模板对比/切换门禁与回滚已完成；自动翻译、pgvector/中文全文索引、流式输出与预算细化待做。
+5. **P2 产品体验**：三宽度（390/768/1440）/深浅主题/键盘冒烟已完成；报告富文本编辑与逐字符版本对比、浏览器级滚动保持、读屏/完整 WCAG 人工复核、个人渠道绑定仍待做。
 6. **P2 治理运营**：外部 Prometheus 采集与告警值班接入、自动清理审批、团队使用价值统计报表、数据治理导出/删除审批界面。
 
 ## 11. 验收追踪与文档关系

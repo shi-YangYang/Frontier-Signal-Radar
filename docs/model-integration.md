@@ -57,6 +57,13 @@ FSR_MODEL_OUTPUT_PRICE_PER_1K=0
 - 成功调用以实际模型名写入 Impact（`generated_by="model"`, `analysis_version="v2"`），每次请求写 `AnalysisRun`（任务类型、模型、tokens、cost、latency、`validation.externalModelUsed/repaired/fallback` 等，不记录密钥或完整 prompt）；预算暂停按现有约定返回 503 `MODEL_BUDGET_EXHAUSTED`，画像过期返回 409，受限事件对无权限用户统一 404 且不会把受限证据发给模型。
 - 证据文本中的指令被当作不可信资料处理；模型网关无工具调用/发信/扩权能力，测试以含注入 payload 的证据验证输出仍经过结构与引用校验。
 
+### 3.2 AC-53 固定评测集、模型与提示模板切换门禁
+
+- 固定样本位于 `packages/contracts/model_eval_cases.json`（6 个虚构脱敏样例，覆盖引用/提示注入、数字日期、无证据拒答、冲突证据、`link_only`/未授权证据、混合语言与代码单位）。每个样本声明必需/禁止证据、数字、关键词（含 `requiredKeywordsAny` 同义表达）与空证据策略；`link_only`/`allowed=false` 的证据不会发给模型。
+- `apps/api/app/services/model_eval.py` 提供 `strict-v1`/`strict-v2` 提示模板；模型必须返回 JSON `{answer, evidenceIds, numbers}`；服务端校验 JSON、证据集合、必需/禁止数字与关键词，所有校验失败都计入 `safetyFailures`。门禁为 `score >= threshold 且 safetyFailures == 0`，降低阈值也不能放行安全失败。
+- 评测入口：`POST /api/v1/admin/models/evaluate`、`POST /api/v1/admin/models/rollback`、`GET /api/v1/admin/models/evaluations`（均 admin）；CLI：`scripts/evaluate_models.py --model-id ... --prompt-template strict-v1,strict-v2 --threshold 0.8 [--activate] --json`。只有 `activate=true` 且通过门禁时才更新 `AppSetting("models").defaultId` 与 `defaultPromptTemplate`；未达标保持原默认，激活前记录 previous 以便回滚；最近 20 次评测仅存结构化摘要，审计/历史不含密钥、完整提示词或完整模型输出。
+- 真实模型实测（本机凭据引用 `dsh:OPENCODE_GO_API_KEY`，临时 SQLite）：`deepseek-v4.1-flash` 在 `strict-v1`/`strict-v2` 上两次运行分别为 strict-v2 6/6 与 5/6、strict-v1 5/6 与 4/6；`--activate` 的二次门禁在复评 5/6 时拒绝切换，默认模板保持未变，证明模型输出波动时不会全量切换。mock 测试验证达标时切换与 rollback。
+
 ## 4. 验证结果（2026-12-30 首次实测；2026-12-31 补充模型增强测试）
 
 - 单元/集成测试（mock 网关）：`tests/api/test_model_gateway.py` 覆盖凭据解析（env/dsh/file）、成功生成与引文、`opencode-go` 会话头与一次修复重试、非法证据降级、数字不一致拒绝；`tests/api/test_ai_enrichment.py`（16 项）覆盖事件分析建议、模型化影响生成、证据/数字校验、修复重试、降级、预算/画像过期/越权与提示注入资料化；来源适配与目录另由 `test_source_catalog.py` 等覆盖。
@@ -64,7 +71,7 @@ FSR_MODEL_OUTPUT_PRICE_PER_1K=0
   - 有效配置：`provider=opencode-go`, `model=deepseek-v4.1-flash`, `source=environment`, `apiKeyRef=dsh:OPENCODE_GO_API_KEY`；
   - 实测返回：`ok=true`，`model=deepseek-v4.1-flash`，延迟约 3.5s，usage 记录 `prompt_tokens=33, completion_tokens=14, cost_usd≈0.000013`，内容 “OK”。
 - 真实 `/api/v1/answers` 端到端（隔离 SQLite + 演示种子）：`POST /answers` 返回 201，`model=deepseek-v4.1-flash`、`degraded=false`；答案引用 `evd-1`、`evd-2`（事件 `evt-1`），`AnalysisRun` 记录 `tokens_in=984, tokens_out=314, cost_usd≈0.000336, latency≈3.9s`，校验 `externalModelUsed=true`。
-- 说明：真实模型输出会随模型版本/温度变化；本地实测未把模型生成内容写入仓库，仅记录结构化验证结果。生产切换模型前仍应按 AC-53 用脱敏标注样本回放评估（当前未完成）。
+- AC-53 实测：`tests/api/test_model_eval.py`（10 项）+ `tests/api/test_local_model_outage.py`（真实 loopback 模型 503 降级）通过；真实 CLI 运行见 §3.2，未将模型生成内容或密钥写入仓库，仅记录结构化分数与门禁结论。生产切换模型/模板前应使用该 CLI 重新评测并保留回滚记录。
 
 ## 5. 已知限制
 
@@ -72,4 +79,4 @@ FSR_MODEL_OUTPUT_PRICE_PER_1K=0
 - 未自动在主模型故障时切换到第二提供方（避免未审批出站）；降级为离线规则。阿里云/其他兼容网关可通过切换环境配置或运行中心默认模型启用。
 - 模型费用单价默认 0；若网关不返回 cost/usage，则成本记录为 0 或按环境变量配置的单价估算，不能替代企业账单核对。
 - 未实现向量检索与 pgvector 混合召回；当前为授权过滤后的全文/词项检索 + 事件排序。
-- 提示词模板版本记录为 `answer-v2`；AC-53 模型评测、模板对比与回退流程仍待补。
+- 提示词模板版本记录为 `answer-v2`；AC-53 固定评测集为确定性字符串/数字/引用校验，不等价于完整语义事实评审；真实模型在 temperature=0 下仍可能有输出波动，门禁已能安全阻止未达标切换；生产模型更新后应重跑 CLI 评测。

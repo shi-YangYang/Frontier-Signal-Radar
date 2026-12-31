@@ -87,7 +87,7 @@ Beat 计划（可经 `FSR_POLL_DISPATCH_INTERVAL`、`FSR_RULE_EVAL_INTERVAL`、`
 
 ### 7. 恢复演练（`run_restore_drill`）
 
-- 记录 `RestoreDrill`：`mode="record_only"`、`dataOverwritten=False`、`isolatedRestoreExecuted=False`；校验备份存在、状态为 `completed/verified`、校验和/清单非空、体积 > 0。**不执行真实恢复、不覆盖任何业务数据**；真实隔离恢复流程见 `docs/operations.md`。
+- 记录 `RestoreDrill`：`mode="artifact_verification"`、`dataOverwritten=False`、`isolatedRestoreExecuted=False`；调用 `app.services.backup.verify_backup_artifact` 校验备份状态、清单文件位于受管目录且存在、大小/SHA-256/JSON/schema/backupId 匹配；篡改或缺失时 `status="failed"` 且 `artifactVerified=False`。**不执行真实恢复、不覆盖任何业务数据**；真实隔离 `pg_dump` 恢复流程见 `docs/operations.md`。
 
 ## 降级与运维
 
