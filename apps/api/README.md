@@ -56,7 +56,7 @@ rm -f /tmp/fsr-migration.sqlite3
 FSR_DATABASE_URL=sqlite:////tmp/fsr-migration.sqlite3 .venv/bin/alembic -c apps/api/alembic.ini upgrade head
 ```
 
-集成测试（`tests/api/`）使用每个用例独立的临时 SQLite 与 `TestClient`，不访问外网；覆盖登录/CSRF、OIDC 授权码 + PKCE 与 JWKS 校验、真实 loopback HTTP IdP/断网回执、本地模型 503 降级、LDAP 企业目录同步（MOCK_SYNC）、AC-53 固定评测集/模板/切换门禁/回滚、跨团队与管理员的受限内容隔离、停用用户、来源试取/补采与目录导入、证据许可、趋势口径、问答引用与拒答、模型化事件分析与影响生成（含降级/预算/注入防护）、规则预演/去重/静默摘要、规则可用渠道列表、外部渠道审批与真实适配器/worker 投递流、外部失败投递重新入队重试、任务乐观锁、报告模板/计划/审阅/导出（HTML/PDF）、审计脱敏、运维投递与指标接口、备份工件校验与空库迁移等关键路径。当前共 234 个用例（26 个测试模块）。
+集成测试（`tests/api/`）使用每个用例独立的临时 SQLite 与 `TestClient`，不访问外网；覆盖登录/CSRF、OIDC 授权码 + PKCE 与 JWKS 校验、真实 loopback HTTP IdP/断网回执、本地模型 503 降级、LDAP 企业目录同步（MOCK_SYNC）、AC-53 固定评测集/模板/切换门禁/回滚、跨团队与管理员的受限内容隔离、停用用户、来源试取/补采与目录导入、**来源默认精选/质量分层/入库垃圾过滤/四频道分类与筛选**、证据许可、趋势口径、问答引用与拒答、模型化事件分析与影响生成（含降级/预算/注入防护）、规则预演/去重/静默摘要、规则可用渠道列表、外部渠道审批与真实适配器/worker 投递流、外部失败投递重新入队重试、任务乐观锁、报告模板/计划/审阅/导出（HTML/PDF）、审计脱敏、运维投递与指标接口、备份工件校验与空库迁移等关键路径。当前共 237 个用例（27 个测试模块）。
 
 ## 响应与约定
 
@@ -93,6 +93,7 @@ apps/api/app/
 - 应用级 `POST /backups` 生成带 SHA-256 与表计数清单的本地 JSON（非完整数据库备份）；`restore-drills`/worker 对受管目录清单工件做非破坏性完整性校验，不覆盖生产数据；真实数据库备份恢复由 `pg_dump`/`pg_restore` 流程执行，见部署与运维手册。
 - 模型评测/回滚端点：`POST /admin/models/evaluate`、`POST /admin/models/rollback`、`GET /admin/models/evaluations`（admin）；只有通过阈值且 `safetyFailures=0` 才可激活，评测历史/审计不含密钥、完整 prompt 或完整模型输出。
 - 规则评估与 worker 复用 `app.services.delivery`（`build_event_documents` + `evaluate_rule_for_events`）；评估器自身不发网络请求：对已审批、启用且外部总开关开启的外部目标创建 `pending`（静默/限额时 `scheduled`）Delivery，由 `workers/jobs.py::deliver_pending` 通过 `channel_adapters` 发送并回写状态；不满足条件的目标计入 `externalSkipped`。相同事件修订按收件人/渠道去重，静默与超限合并为摘要并在到期时重新鉴权。
+- 入库质量：`collect.ingest_items` 先执行 `content_quality.assess_item_quality`（占位/过短/乱码标题、促销优惠券/通稿垃圾、点击诱饵标点、来源级 `includeAny/excludeAny`，以及批次内重复 URL）；被拒条目计入 `rejectedByQuality/qualityRejections` 并进入轮询审计，不写 Post/Evidence。目录 v2 仅默认启用 36 个官方/精选/垂直来源；`Post.raw` 与 `Event` API 暴露 `channel/subcategory/sourceTier`，`/posts`、`/feed`、`/events` 支持 `channel` 过滤。
 - `GET /channels`（登录用户）返回已审批、已启用且当前用户可读的渠道简要信息（id/kind/name/scopeId/external）与 `externalDeliveryEnabled`，不返回配置或凭据引用，供规则表单选择目标；`POST /deliveries/{id}/retry` 对外部失败投递只重新入队 `pending` 并写 `queued` 回执，实际发送与回执由 worker 完成。
 - 运维只读接口 `/ops/deliveries`、`/ops/metrics`、`/ops/metrics/prometheus` 仅 `admin`/`auditor` 可访问，错误信息递归脱敏；事件分析接口 `POST /events/{id}/analysis` 与 `POST /events/{id}/impacts/generate` 在模型不可用/预算暂停/校验失败时明确降级并记录 `AnalysisRun`，不自动修改或发布事件。
 - 本机 Python 3.9 若链接 LibreSSL 不提供 `hashlib.scrypt`，会自动使用带版本前缀的 PBKDF2-SHA256 回退；标准环境优先使用 scrypt。

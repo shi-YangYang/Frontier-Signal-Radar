@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（234 项，26 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、在 production 模式下以自签证书实际验证 Nginx TLS（HTTP 301、TLS 1.2/1.3、HSTS、HTTP/2、Secure Cookie、Nginx 双协议健康检查），完成 PostgreSQL 16(pgvector) 迁移/种子、Redis/Celery 真实任务投递、镜像内 Debian 系统 Chromium 真实导出 PDF、真实 `pg_dump`→全新 PostgreSQL→恢复后 API 登录/读取、50 万原文容量测试及三宽度/主题/键盘浏览器回归（证据见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：真实企业 IdP/LDAP/渠道凭据与网络、公信证书链、生产备份调度与 RPO/RTO 口径、队列故障注入及目标容量。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（237 项，27 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、在 production 模式下以自签证书实际验证 Nginx TLS（HTTP 301、TLS 1.2/1.3、HSTS、HTTP/2、Secure Cookie、Nginx 双协议健康检查），完成 PostgreSQL 16(pgvector) 迁移/种子、Redis/Celery 真实任务投递、镜像内 Debian 系统 Chromium 真实导出 PDF、真实 `pg_dump`→全新 PostgreSQL→恢复后 API 登录/读取、50 万原文容量测试及三宽度/主题/键盘浏览器回归（证据见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：真实企业 IdP/LDAP/渠道凭据与网络、公信证书链、生产备份调度与 RPO/RTO 口径、队列故障注入及目标容量。
 
 ## 1. 前置条件
 
