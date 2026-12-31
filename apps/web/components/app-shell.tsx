@@ -14,6 +14,7 @@ import {
   Bell,
   Bookmark,
   Building2,
+  BookOpen,
   ChevronDown,
   Compass,
   Crosshair,
@@ -24,6 +25,7 @@ import {
   Menu,
   Radar,
   Radio,
+  RefreshCw,
   Rss,
   Search,
   Send,
@@ -60,10 +62,12 @@ type NavGroup = { title: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    title: "阅读",
+    title: "开始",
     items: [
       { href: "/today", label: "今日", icon: Radar },
       { href: "/feed", label: "动态", icon: Radio },
+      { href: "/polling", label: "消息轮询", icon: RefreshCw },
+      { href: "/guide", label: "使用指南", icon: BookOpen },
     ],
   },
   {
@@ -110,6 +114,7 @@ const ADMIN_GROUP: NavGroup = {
 const MOBILE_NAV = [
   { href: "/today", label: "今日", icon: Radar, match: ["/today"] },
   { href: "/feed", label: "动态", icon: Radio, match: ["/feed", "/events"] },
+  { href: "/polling", label: "轮询", icon: RefreshCw, match: ["/polling"] },
   {
     href: "/trends",
     label: "研究",
@@ -150,34 +155,61 @@ function NavSections({
   onNavigate?: () => void;
 }) {
   const groups = canAdmin ? [...NAV_GROUPS, ADMIN_GROUP] : NAV_GROUPS;
+  const activeGroupTitle =
+    groups.find((group) => group.items.some((item) => isNavActive(item, pathname, hash)))?.title ?? "";
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() =>
+    activeGroupTitle ? { [activeGroupTitle]: true } : {},
+  );
+
+  useEffect(() => {
+    if (!activeGroupTitle) return;
+    setOpenGroups((current) => (current[activeGroupTitle] ? current : { ...current, [activeGroupTitle]: true }));
+  }, [activeGroupTitle]);
+
   return (
-    <nav className="flex flex-col gap-5" aria-label="主导航">
+    <nav className="flex flex-col gap-2.5" aria-label="主导航">
       {groups.map((group, groupIndex) => (
-        <div key={group.title}>
-          {groupIndex > 0 ? <div className="mx-2 mb-3 h-px bg-border/70" aria-hidden="true" /> : null}
-          <p className="mb-1.5 px-2.5 text-[11px] font-semibold tracking-[0.12em] text-muted-foreground/80">
-            {group.title}
-          </p>
-          <ul className="space-y-0.5">
-            {group.items.map((item) => {
-              const Icon = item.icon;
-              const active = isNavActive(item, pathname, hash);
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    className="nav-link"
-                    data-active={active ? "true" : "false"}
-                    aria-current={active ? "page" : undefined}
-                    onClick={onNavigate}
-                  >
-                    <Icon className="size-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{item.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
+        <div key={group.title} className="border-b border-border/60 pb-2 last:border-b-0">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold tracking-[0.12em] text-muted-foreground/85 transition-colors hover:bg-muted/60 hover:text-foreground"
+            aria-expanded={Boolean(openGroups[group.title])}
+            aria-controls={`nav-group-${groupIndex}`}
+            onClick={() =>
+              setOpenGroups((current) => ({ ...current, [group.title]: !current[group.title] }))
+            }
+          >
+            <span>{group.title}</span>
+            <ChevronDown
+              className={cn(
+                "size-3.5 shrink-0 transition-transform",
+                openGroups[group.title] ? "rotate-0" : "-rotate-90",
+              )}
+              aria-hidden="true"
+            />
+          </button>
+          {openGroups[group.title] ? (
+            <ul id={`nav-group-${groupIndex}`} className="mt-1 space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = isNavActive(item, pathname, hash);
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      className="nav-link"
+                      data-active={active ? "true" : "false"}
+                      aria-current={active ? "page" : undefined}
+                      onClick={onNavigate}
+                    >
+                      <Icon className="size-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </div>
       ))}
     </nav>
@@ -288,6 +320,15 @@ function AvatarMenu() {
             >
               <UserRound className="size-4 text-muted-foreground" aria-hidden="true" />
               个人中心
+            </Link>
+            <Link
+              href="/guide"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted"
+            >
+              <BookOpen className="size-4 text-muted-foreground" aria-hidden="true" />
+              使用指南
             </Link>
             {canAdmin ? (
               <Link
@@ -537,7 +578,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile bottom navigation (<768px) */}
       <nav
         aria-label="移动端导航"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-border/80 bg-card/92 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border/80 bg-card/92 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
       >
         {MOBILE_NAV.map((item) => {
           const Icon = item.icon;
