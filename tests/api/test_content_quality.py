@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from app.models import Post, Source
+from app.models import Event, EventEvidence, Post, Source
 from app.serializers import post_dict
 from app.services import collect, content_quality
 
@@ -60,6 +60,7 @@ def test_ingest_applies_quality_gate_and_persists_taxonomy(backend, session):
     session.commit()
 
     assert result["createdPosts"] == 1
+    assert result["eventsCreated"] == 1
     assert result["rejectedByQuality"] == 5
     assert result["qualityRejections"] == {
         "duplicate_in_batch": 1, "missing_title": 1, "promotional_spam": 1,
@@ -68,6 +69,10 @@ def test_ingest_applies_quality_gate_and_persists_taxonomy(backend, session):
     rows = session.scalars(select(Post).where(Post.source_id == source.id)).all()
     assert len(rows) == 1
     post = rows[0]
+    events = session.scalars(select(Event).where(Event.title == "OpenAI 发布新一代推理模型")).all()
+    assert len(events) == 1
+    assert events[0].verification == "pending" and events[0].status == "active"
+    assert session.scalar(select(EventEvidence.id).where(EventEvidence.event_id == events[0].id)) is not None
     assert post.raw["channel"] == "ai_dev" and post.raw["subcategory"] == "research"
     assert post.raw["qualityTier"] == "primary" and post.raw["catalogId"] == "test-src-quality-gate"
     assert post.raw["qualityGate"] == "basic-v2"
@@ -124,7 +129,10 @@ def test_posts_feed_and_events_filter_by_content_channel(analyst, eng, session, 
     assert ai_event_items and all("ai_dev" in item["channels"] for item in ai_event_items)
     assert all(item["id"] != "evt-5" for item in ai_event_items)
     no_hard_events = analyst.get("/api/v1/events", params={"channel": "hardtech", "limit": 50})
-    assert no_hard_events.status_code == 200 and no_hard_events.json()["data"]["total"] == 0
+    assert no_hard_events.status_code == 200
+    hard_event_items = no_hard_events.json()["data"]["items"]
+    assert any(item["title"] == "先进半导体封装技术取得突破" for item in hard_event_items)
+    assert all(item["id"] != "evt-5" and "hardtech" in item["channels"] for item in hard_event_items)
 
     # evt-5 is restricted to eng's project; eng should find it under hardtech, analyst must not.
     eng_hard_events = eng.get("/api/v1/events", params={"channel": "hardtech", "limit": 50})

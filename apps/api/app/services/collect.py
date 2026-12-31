@@ -15,7 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
 from ..config import get_settings
-from ..models import Evidence, Post, PostRevision, SearchChunk, Source
+from ..models import Event, EventEvidence, EventRevision, Evidence, Post, PostRevision, SearchChunk, Source
+from . import scoring
 from .content_quality import assess_item_quality, source_taxonomy
 from .search import tokenize
 
@@ -603,7 +604,9 @@ def ingest_items(
         )
         db.add(rev)
         db.flush()
-        _ensure_evidence(db, post, rev, source)
+        evidence = _ensure_evidence(db, post, rev, source)
+        if _ensure_event_for_post(db, post, rev, source, evidence, now=now):
+            events_created += 1
         created_posts += 1
     # Backfills/historical imports must not advance the source's main polling watermark or
     # pretend the live source just succeeded. Only routine ingestion advances cursors.
@@ -631,10 +634,10 @@ def ingest_items(
     }
 
 
-def _ensure_evidence(db: DBSession, post: Post, rev: PostRevision, source: Source) -> None:
+def _ensure_evidence(db: DBSession, post: Post, rev: PostRevision, source: Source) -> Optional[Evidence]:
     existing = db.scalar(select(Evidence).where(Evidence.post_revision_id == rev.id))
     if existing is not None:
-        return
+        return existing
     ev = Evidence(
         post_revision_id=rev.id,
         post_id=post.id,
@@ -666,6 +669,186 @@ def _ensure_evidence(db: DBSession, post: Post, rev: PostRevision, source: Sourc
         tokens=" ".join(tokenize(text)),
     )
     db.add(chunk)
+    db.flush()
+    return ev
+
+
+def _infer_change_type(title: str) -> str:
+    text = title.casefold()
+    if any(word in text for word in ("price", "pricing", "cost", "价格", "定价", "降价", "涨价", "费用")):
+        return "price_change"
+    if any(word in text for word in ("shutdown", "关停", "停产", "停止服务", "下线")):
+        return "shutdown"
+    if any(word in text for word in ("paper", "research", "study", "arxiv", "论文", "研究", "发现")):
+        return "major_research"
+    if any(word in text for word in ("launch", "release", "announce", "发布", "推出", "上线", "开源")):
+        return "official_release"
+    if any(word in text for word in ("funding", "acquisition", "partner", "融资", "收购", "并购", "合作")):
+        return "integration"
+    return "opinion"
+
+
+def _ensure_event_for_post(
+    db: DBSession,
+    post: Post,
+    rev: PostRevision,
+    source: Source,
+    evidence: Optional[Evidence],
+    *,
+    now: Optional[datetime] = None,
+) -> Optional[str]:
+    """Create one collected Event for a post when it has no linked event yet."""
+    if evidence is None:
+        return None
+    linked = db.scalar(
+        select(EventEvidence.id)
+        .join(Evidence, EventEvidence.evidence_id == Evidence.id)
+        .where(Evidence.post_id == post.id)
+        .limit(1)
+    )
+    if linked is not None:
+        return None
+    moment = now or datetime.now(timezone.utc)
+    change_type = _infer_change_type(post.title)
+    summary = post.summary or ""
+    if not summary and post.content_level != "link_only" and post.content:
+        summary = post.content[:500]
+    summary = summary[:2000]
+    published = post.published_at or post.observed_at or moment
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=timezone.utc)
+    hours_since = max(0.0, (moment - published).total_seconds() / 3600.0)
+    config = source.config if isinstance(source.config, dict) else {}
+    evidence_quality = scoring.score_evidence_quality([{
+        "id": evidence.id,
+        "origin_family": post.origin_family or source.name,
+        "status": evidence.status,
+        "rights": post.content_level,
+        "quote": evidence.quote,
+        "locator": evidence.locator,
+        "primary": config.get("qualityTier") == "primary",
+    }])
+    score, components = scoring.score_importance(
+        evidence_quality=evidence_quality,
+        change_type=change_type,
+        novelty=1.0,
+        hours_since_change=hours_since,
+        conflict=False,
+    )
+    event = Event(
+        scope_id=post.scope_id,
+        classification=post.classification,
+        owner_id=None,
+        subject=source.name[:255],
+        action=change_type[:80],
+        object=post.title[:512],
+        subject_entity_id=None,
+        title=post.title,
+        headline=post.title[:500],
+        summary=summary,
+        verification="pending",
+        status="active",
+        score=float(score),
+        score_components=components,
+        scoring_version=scoring.SCORING_VERSION,
+        occurred_at=post.published_at,
+        effective_at=None,
+        first_published_at=post.published_at or post.observed_at,
+        occurred_estimated=bool(post.published_estimated),
+        current_rev=1,
+        change_type=change_type,
+        source_kind="collected",
+    )
+    db.add(event)
+    db.flush()
+    event_revision = EventRevision(
+        event_id=event.id,
+        rev=1,
+        headline=post.title[:500],
+        summary=summary,
+        facts=[],
+        unresolved=[],
+        status="pending",
+        score=float(score),
+        score_components=components,
+        verification="pending",
+        change_reason="auto_ingested",
+        created_by=None,
+    )
+    db.add(event_revision)
+    db.flush()
+    db.add(
+        EventEvidence(
+            event_id=event.id,
+            event_revision_id=event_revision.id,
+            evidence_id=evidence.id,
+            assertion=post.title[:500],
+            stance="support",
+            locator="content",
+        )
+    )
+    text = f"{post.title} {summary}".strip()
+    db.add(
+        SearchChunk(
+            object_type="event",
+            object_id=event.id,
+            revision=event.current_rev,
+            scope_id=post.scope_id,
+            classification=post.classification,
+            content_level="link_only" if post.content_level == "link_only" else "excerpt",
+            text=text,
+            tokens=" ".join(tokenize(text)),
+        )
+    )
+    db.flush()
+    return event.id
+
+
+def backfill_missing_events(db: Optional[DBSession] = None, *, limit: int = 2000) -> int:
+    """Create events for previously ingested active posts that have no EventEvidence yet."""
+    from ..db import SessionLocal
+
+    own_session = db is None
+    session = db or SessionLocal()
+    created = 0
+    try:
+        posts = session.scalars(
+            select(Post).where(Post.status == "active").order_by(Post.created_at.desc()).limit(max(1, limit) * 4)
+        ).all()
+        moment = datetime.now(timezone.utc)
+        for post in posts:
+            if created >= limit:
+                break
+            linked = session.scalar(
+                select(EventEvidence.id)
+                .join(Evidence, EventEvidence.evidence_id == Evidence.id)
+                .where(Evidence.post_id == post.id)
+                .limit(1)
+            )
+            if linked is not None:
+                continue
+            source = session.get(Source, post.source_id)
+            if source is None:
+                continue
+            rev = session.scalar(
+                select(PostRevision).where(PostRevision.post_id == post.id, PostRevision.rev == post.current_rev)
+            )
+            if rev is None:
+                continue
+            evidence = session.scalar(select(Evidence).where(Evidence.post_revision_id == rev.id))
+            if evidence is None:
+                continue
+            if _ensure_event_for_post(session, post, rev, source, evidence, now=moment):
+                created += 1
+        if created:
+            session.commit()
+        return created
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        if own_session:
+            session.close()
 
 
 def record_source_failure(db: DBSession, source: Source, error: str) -> None:

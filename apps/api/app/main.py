@@ -243,6 +243,16 @@ async def lifespan(app: FastAPI):
             logger.exception("Source catalog bootstrap failed during startup")
             if settings.auto_create:
                 raise
+    try:
+        from .services.collect import backfill_missing_events
+
+        backfilled_events = backfill_missing_events()
+        if backfilled_events:
+            logger.info("Backfilled %s events for previously ingested posts", backfilled_events)
+    except Exception:
+        logger.exception("Event backfill failed during startup")
+        if settings.auto_create:
+            raise
     yield
 
 
