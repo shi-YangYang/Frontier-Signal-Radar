@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DBSession
 
 from ..common import (
@@ -878,23 +878,56 @@ def get_feed(
         offset = int(cursor_data.get("offset") or 0)
     events_data = _query_events(db, user, scopeId=scopeId, view=view, sort=sort if sort in SORTS else "latest", cursor=None, limit=100, q=q)
     event_items = events_data["items"]
-    post_stmt = select(Post).where(readable_condition(Post, db, user), Post.status == "active")
+    post_conditions = [readable_condition(Post, db, user), Post.status == "active"]
     if scopeId:
-        post_stmt = post_stmt.where(Post.scope_id == scopeId)
-    posts = list(db.scalars(post_stmt).all())
+        post_conditions.append(Post.scope_id == scopeId)
     needle = (q or "").strip().lower()
     if needle:
-        posts = [p for p in posts if needle in (p.title + " " + (p.summary or "") + " " + (p.content if p.content_level != "link_only" else "")).lower()]
-    posts.sort(key=lambda p: (p.observed_at.isoformat() if p.observed_at else "", p.id), reverse=True)
-    post_items = [post_dict(db, p) for p in posts[:100]]
+        escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        searchable = func.lower(
+            func.coalesce(Post.title, "")
+            + " "
+            + func.coalesce(Post.summary, "")
+            + " "
+            + case((Post.content_level != "link_only", Post.content), else_="")
+        )
+        post_conditions.append(searchable.like(f"%{escaped}%", escape="\\"))
+    post_count = int(db.scalar(select(func.count()).select_from(Post).where(*post_conditions)) or 0)
+
+    # Never materialize the whole post corpus for a page. The combined feed is ordered as
+    # "events first, then posts" (the existing contract), so map the requested offset onto
+    # the post segment and fetch only the rows needed for this page.
+    event_segment = len(event_items)
+    if offset < event_segment:
+        page_events = event_items[offset:offset + limit_value]
+        remaining = limit_value - len(page_events)
+        page_posts = list(
+            db.scalars(
+                select(Post).where(*post_conditions)
+                .order_by(Post.observed_at.desc(), Post.id.desc())
+                .limit(remaining)
+            ).all()
+        ) if remaining > 0 else []
+    else:
+        page_events = []
+        post_offset = offset - event_segment
+        page_posts = list(
+            db.scalars(
+                select(Post).where(*post_conditions)
+                .order_by(Post.observed_at.desc(), Post.id.desc())
+                .offset(post_offset)
+                .limit(limit_value)
+            ).all()
+        )
+    post_items = [post_dict(db, p) for p in page_posts]
     # Events take priority, raw posts follow as the source-news layer. Each item carries `type`
     # so the frontend can switch between event view and original-news view without another API.
-    combined = event_items + post_items
-    total = events_data["total"] + len(posts)
-    page = combined[offset:offset + limit_value]
+    page = (page_events + post_items)
+    total = events_data["total"] + post_count
+    reachable_total = event_segment + post_count
     next_offset = offset + limit_value
-    next_cursor = encode_cursor({"v": 1, "pv": user.policy_version, "offset": next_offset}) if next_offset < len(combined) else None
-    return wrap({"items": page, "total": total, "nextCursor": next_cursor, "eventCount": events_data["total"], "postCount": len(posts)}, request, next_cursor)
+    next_cursor = encode_cursor({"v": 1, "pv": user.policy_version, "offset": next_offset}) if next_offset < reachable_total else None
+    return wrap({"items": page, "total": total, "nextCursor": next_cursor, "eventCount": events_data["total"], "postCount": post_count}, request, next_cursor)
 
 
 @router.get("/home")

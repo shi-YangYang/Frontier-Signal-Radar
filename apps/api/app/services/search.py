@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import case, func, literal, or_, select
 from sqlalchemy.orm import Session as DBSession
 
 from ..models import Entity, EntityAlias, Event, EventEvidence, EventRevision, Evidence, Post, PostRevision, Report, ReportEdition, Source, Task, Topic, User
@@ -115,6 +115,11 @@ def _match_text(text: str, parsed: dict) -> bool:
         if excluded in lowered:
             return False
     return True
+
+
+def _like_contains(value: str) -> str:
+    escaped = str(value).lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 def _event_visible_text(event: Event, chunk_text: str) -> str:
@@ -246,32 +251,72 @@ def search_workspace(
     else:
         event_results.sort(key=lambda r: (-r["relevance"], -(r["firstPublishedAt"] or "").__hash__()))
 
-    # Visible posts (respect content level: link_only never exposes content)
-    post_rows = db.scalars(select(Post).where(readable_condition(Post, db, user))).all()
+    # Visible posts: filtering, count, relevance ordering and pagination run in the database.
+    # Materializing the whole corpus here made a 500k-post search take ~60 seconds.
+    post_conditions: list = [readable_condition(Post, db, user), Post.status == "active"]
+    published_expr = func.coalesce(Post.published_at, Post.observed_at)
+    if after:
+        post_conditions.append(published_expr >= after)
+    if before:
+        post_conditions.append(published_expr < before)
+    if lang_values:
+        allowed_langs = set(lang_values)
+        for lang in lang_values:
+            for idx in range(1, len(lang) + 1):
+                allowed_langs.add(lang[:idx])
+        allowed_langs.add("")
+        post_conditions.append(func.lower(Post.language).in_(allowed_langs))
+    excerpt_expr = case(
+        (Post.content_level == "link_only", literal("")),
+        (func.coalesce(Post.content, "") != "", func.coalesce(Post.content, "")),
+        else_=func.coalesce(Post.summary, ""),
+    )
+    searchable = func.lower(
+        func.coalesce(Post.title, "") + " " + excerpt_expr
+    )
+    if source_values:
+        wanted_source_ids = {source_lookup.get(v.lower(), v) for v in source_values}
+        source_matches = [Post.source_id.in_(wanted_source_ids)]
+        source_text = func.lower(
+            func.coalesce(Post.source_id, "") + " " + func.coalesce(Post.title, "") + " " + excerpt_expr
+        )
+        for value in source_values:
+            source_matches.append(source_text.like(_like_contains(value), escape="\\"))
+        post_conditions.append(or_(*source_matches))
+    post_terms = parsed["terms"] + parsed["phrases"]
+    for term in post_terms:
+        post_conditions.append(searchable.like(_like_contains(term), escape="\\"))
+    for excluded in parsed["exclude"]:
+        post_conditions.append(~searchable.like(_like_contains(excluded), escape="\\"))
+
+    relevance_expr = None
+    for term in post_terms:
+        term_text = str(term).lower()
+        if not term_text:
+            continue
+        occurrences = (
+            func.length(searchable) - func.length(func.replace(searchable, term_text, ""))
+        ) / max(len(term_text), 1)
+        relevance_expr = occurrences if relevance_expr is None else relevance_expr + occurrences
+    if relevance_expr is None:
+        relevance_expr = literal(0)
+    post_total = int(db.scalar(select(func.count()).select_from(Post).where(*post_conditions)) or 0)
+    post_rows = db.scalars(
+        select(Post)
+        .where(*post_conditions)
+        .order_by(relevance_expr.desc(), published_expr.desc(), Post.id.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
     post_results = []
     for post in post_rows:
-        if post.status != "active":
-            continue
-        published = post.published_at or post.observed_at
-        if published is not None and published.tzinfo is None:
-            published = published.replace(tzinfo=timezone.utc)
-        if after and (published is None or published < after):
-            continue
-        if before and (published is None or published >= before):
-            continue
         excerpt = post.summary if post.content_level == "link_only" else (post.content or post.summary or "")
         if post.content_level == "link_only":
             excerpt = ""
         text = f"{post.title} {excerpt}"
-        if source_values:
-            wanted_source_ids = {source_lookup.get(v.lower(), v) for v in source_values}
-            if post.source_id not in wanted_source_ids and not any(v.lower() in (post.source_id + " " + post.title + " " + text).lower() for v in source_values):
-                continue
-        if lang_values and (post.language or "").lower() not in lang_values and not any(v.startswith((post.language or "").lower()) for v in lang_values):
-            continue
         if not _match_text(text, parsed):
             continue
-        snippet = _snippet(text, parsed["terms"] + parsed["phrases"])
+        snippet = _snippet(text, post_terms)
         post_results.append({
             "id": post.id,
             "type": "post",
@@ -281,9 +326,8 @@ def search_workspace(
             "contentLevel": post.content_level,
             "language": post.language,
             "publishedAt": post.published_at.isoformat() if post.published_at else None,
-            "relevance": sum(text.lower().count(t) for t in parsed["terms"] + parsed["phrases"]),
+            "relevance": sum(text.lower().count(t) for t in post_terms),
         })
-    post_results.sort(key=lambda r: (-r["relevance"], r.get("publishedAt") or ""))
 
     # Entities / reports / tasks as lightweight groups (visibility applies too)
     entities = []
@@ -318,7 +362,7 @@ def search_workspace(
         "explained": describe_query(parsed),
         "groups": {
             "events": {"total": len(event_results), "items": event_results[offset: offset + limit]},
-            "posts": {"total": len(post_results), "items": post_results[offset: offset + limit]},
+            "posts": {"total": post_total, "items": post_results},
             "entities": {"total": len(entities), "items": entities},
             "reports": {"total": len(reports), "items": reports},
             "tasks": {"total": len(tasks), "items": tasks},
