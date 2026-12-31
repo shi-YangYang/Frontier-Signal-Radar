@@ -128,7 +128,7 @@ def get_source_catalog(
     if needle:
         items = [
             item for item in items
-            if needle in " ".join(str(item.get(k, "")) for k in ("id", "name", "url", "notes", "subcategory", "channel")).lower()
+            if needle in " ".join(str(item.get(k, "")) for k in ("id", "name", "url", "notes", "subcategory", "channel", "qualityTier")).lower()
         ]
     return wrap({
         "version": catalog.get("version"),
@@ -463,6 +463,8 @@ def backfill_source(
             "createdPosts": result["createdPosts"],
             "updatedRevisions": result["updatedRevisions"],
             "skipped": result["skipped"],
+            "rejectedByQuality": result.get("rejectedByQuality", 0),
+            "qualityRejections": result.get("qualityRejections", {}),
             "suppressDelivery": True,
             "suppressedDeliveries": True,
             "outsideWindow": outside,
@@ -472,7 +474,11 @@ def backfill_source(
         }
         audit_event(
             db, request, user, "source.backfill", "source", source.id, scope_id=source.scope_id,
-            diff={"created": summary["created"], "skipped": summary["skipped"], "suppressDelivery": True, "outsideWindow": outside},
+            diff={
+                "created": summary["created"], "skipped": summary["skipped"],
+                "rejectedByQuality": summary["rejectedByQuality"],
+                "suppressDelivery": True, "outsideWindow": outside,
+            },
         )
         db.commit()
         return wrap(summary, request), 200

@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, Request
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session as DBSession
 
 from ..common import (
@@ -55,6 +55,7 @@ from ..policy import can_read, readable_condition
 from ..security import ApiError, get_current_user
 from ..serializers import (
     comment_dict,
+    event_channel_map,
     event_item,
     event_revision_dict,
     evidence_rows_for_event,
@@ -64,6 +65,7 @@ from ..serializers import (
     task_dict,
 )
 from ..services import ai, ai_enrichment, model_gateway, scoring
+from ..services.content_quality import VALID_CHANNELS as CONTENT_CHANNELS
 
 router = APIRouter()
 MIN_ISO = "0001-01-01T00:00:00+00:00"
@@ -123,6 +125,7 @@ def _query_events(
     cursor: Optional[str] = None,
     limit: int = 30,
     q: Optional[str] = None,
+    channel: Optional[str] = None,
 ) -> dict:
     view = (view or "all").lower()
     sort = (sort or "latest").lower()
@@ -133,8 +136,10 @@ def _query_events(
     if verification:
         if verification not in VERIFICATIONS:
             raise validation_error("verification", "verification 值无效。", "invalid")
+    if channel and channel not in CONTENT_CHANNELS:
+        raise validation_error("channel", "channel 必须是 ai_dev、hardtech、product_business 或 industry。", "invalid")
     limit_value = limit_param(limit, default=30)
-    qh = query_hash({"scopeId": scopeId, "view": view, "sort": sort, "verification": verification, "q": (q or "").strip().lower()})
+    qh = query_hash({"scopeId": scopeId, "view": view, "sort": sort, "verification": verification, "q": (q or "").strip().lower(), "channel": channel})
     cursor_data = decode_cursor(cursor)
     cursor_key = None
     if cursor_data is not None:
@@ -145,6 +150,9 @@ def _query_events(
             raise ApiError(410, "CURSOR_EXPIRED", "分页游标已失效，请重新加载列表。")
 
     rows = list(db.scalars(_event_base_stmt(user, db).order_by(Event.created_at.desc())).all())
+    channel_map = event_channel_map(db, [e.id for e in rows])
+    if channel:
+        rows = [e for e in rows if channel in channel_map.get(e.id, [])]
     if scopeId:
         rows = [e for e in rows if e.scope_id == scopeId]
     if verification:
@@ -183,7 +191,7 @@ def _query_events(
             "sort": sort,
             "key": list(_event_sort_key(page[-1], sort)),
         })
-    items = [event_item(db, user, e) for e in page]
+    items = [event_item(db, user, e, channel_map=channel_map) for e in page]
     return {"items": items, "total": total, "nextCursor": next_cursor}
 
 
@@ -197,10 +205,11 @@ def list_events(
     cursor: Optional[str] = None,
     limit: int = 30,
     q: Optional[str] = None,
+    channel: Optional[str] = None,
     user=Depends(get_current_user),
     db: DBSession = Depends(get_db),
 ):
-    result = _query_events(db, user, scopeId=scopeId, view=view, sort=sort, verification=verification, cursor=cursor, limit=limit, q=q)
+    result = _query_events(db, user, scopeId=scopeId, view=view, sort=sort, verification=verification, cursor=cursor, limit=limit, q=q, channel=channel)
     return wrap(result, request, result["nextCursor"])
 
 
@@ -820,39 +829,69 @@ def list_posts(
     scopeId: Optional[str] = None,
     sourceId: Optional[str] = None,
     q: Optional[str] = None,
+    channel: Optional[str] = None,
     cursor: Optional[str] = None,
     limit: int = 30,
     user=Depends(get_current_user),
     db: DBSession = Depends(get_db),
 ):
     limit_value = limit_param(limit, default=30)
+    if channel and channel not in CONTENT_CHANNELS:
+        raise validation_error("channel", "channel 必须是 ai_dev、hardtech、product_business 或 industry。", "invalid")
     cursor_data = decode_cursor(cursor)
-    qh = query_hash({"scopeId": scopeId, "sourceId": sourceId, "q": (q or "").lower()})
+    qh = query_hash({"scopeId": scopeId, "sourceId": sourceId, "q": (q or "").lower(), "channel": channel})
     cursor_key = None
     if cursor_data is not None:
         if cursor_data.get("v") != 1 or cursor_data.get("pv") != user.policy_version or cursor_data.get("qh") != qh:
             raise ApiError(410, "CURSOR_EXPIRED", "分页游标已失效，请重新加载列表。")
-        cursor_key = (cursor_data.get("ts") or MIN_ISO, cursor_data.get("id") or "")
-    stmt = select(Post).where(readable_condition(Post, db, user), Post.status == "active")
+        cursor_key = (str(cursor_data.get("ts") or ""), str(cursor_data.get("id") or ""))
+        if not cursor_key[0]:
+            raise ApiError(410, "CURSOR_EXPIRED", "分页游标已失效，请重新加载列表。")
+    conditions: List[Any] = [readable_condition(Post, db, user), Post.status == "active"]
     if scopeId:
-        stmt = stmt.where(Post.scope_id == scopeId)
+        conditions.append(Post.scope_id == scopeId)
     if sourceId:
-        stmt = stmt.where(Post.source_id == sourceId)
-    rows = list(db.scalars(stmt).all())
+        conditions.append(Post.source_id == sourceId)
+    if channel:
+        conditions.append(Post.raw["channel"].as_string() == channel)
     needle = (q or "").strip().lower()
     if needle:
-        rows = [p for p in rows if needle in (p.title + " " + (p.summary or "") + " " + (p.content if p.content_level != "link_only" else "")).lower()]
+        escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        searchable = func.lower(
+            func.coalesce(Post.title, "")
+            + " "
+            + func.coalesce(Post.summary, "")
+            + " "
+            + case((Post.content_level != "link_only", Post.content), else_="")
+        )
+        conditions.append(searchable.like(f"%{escaped}%", escape="\\"))
+    published_expr = func.coalesce(Post.published_at, Post.observed_at)
+    total = int(db.scalar(select(func.count()).select_from(Post).where(*conditions)) or 0)
+    stmt = select(Post).where(*conditions)
+    if cursor_key is not None:
+        try:
+            cursor_dt = parse_dt(cursor_key[0])
+        except Exception:
+            raise ApiError(410, "CURSOR_EXPIRED", "分页游标已失效，请重新加载列表。")
+        if cursor_dt is None:
+            raise ApiError(410, "CURSOR_EXPIRED", "分页游标已失效，请重新加载列表。")
+        if cursor_dt.tzinfo is None:
+            cursor_dt = cursor_dt.replace(tzinfo=timezone.utc)
+        stmt = stmt.where(or_(
+            published_expr < cursor_dt,
+            and_(published_expr == cursor_dt, Post.id < cursor_key[1]),
+        ))
+    rows = list(db.scalars(
+        stmt.order_by(published_expr.desc(), Post.id.desc()).limit(limit_value + 1)
+    ).all())
+    has_more = len(rows) > limit_value
+    page = rows[:limit_value]
     def pkey(post):
         dt = post.published_at or post.observed_at
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return (dt.astimezone(timezone.utc).isoformat(), post.id)
-    rows.sort(key=pkey, reverse=True)
-    if cursor_key is not None:
-        rows = [p for p in rows if pkey(p) < cursor_key]
-    total = len(rows)
-    page = rows[:limit_value]
-    next_cursor = encode_cursor({"v": 1, "pv": user.policy_version, "qh": qh, "ts": pkey(page[-1])[0], "id": page[-1].id}) if page and len(rows) > limit_value else None
+    next_cursor = encode_cursor({"v": 1, "pv": user.policy_version, "qh": qh, "ts": pkey(page[-1])[0], "id": page[-1].id}) if page and has_more else None
     items = [post_dict(db, p) for p in page]
     return wrap({"items": items, "total": total, "nextCursor": next_cursor}, request, next_cursor)
 
@@ -866,21 +905,26 @@ def get_feed(
     cursor: Optional[str] = None,
     limit: int = 30,
     q: Optional[str] = None,
+    channel: Optional[str] = None,
     user=Depends(get_current_user),
     db: DBSession = Depends(get_db),
 ):
     limit_value = limit_param(limit, default=30)
+    if channel and channel not in CONTENT_CHANNELS:
+        raise validation_error("channel", "channel 必须是 ai_dev、hardtech、product_business 或 industry。", "invalid")
     cursor_data = decode_cursor(cursor)
     offset = 0
     if cursor_data is not None:
         if cursor_data.get("v") != 1 or cursor_data.get("pv") != user.policy_version:
             raise ApiError(410, "CURSOR_EXPIRED", "分页游标已失效，请重新加载列表。")
         offset = int(cursor_data.get("offset") or 0)
-    events_data = _query_events(db, user, scopeId=scopeId, view=view, sort=sort if sort in SORTS else "latest", cursor=None, limit=100, q=q)
+    events_data = _query_events(db, user, scopeId=scopeId, view=view, sort=sort if sort in SORTS else "latest", cursor=None, limit=100, q=q, channel=channel)
     event_items = events_data["items"]
     post_conditions = [readable_condition(Post, db, user), Post.status == "active"]
     if scopeId:
         post_conditions.append(Post.scope_id == scopeId)
+    if channel:
+        post_conditions.append(Post.raw["channel"].as_string() == channel)
     needle = (q or "").strip().lower()
     if needle:
         escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from ..config import get_settings
 from ..models import Evidence, Post, PostRevision, SearchChunk, Source
+from .content_quality import assess_item_quality, source_taxonomy
 from .search import tokenize
 
 
@@ -471,12 +472,33 @@ def ingest_items(
     updated_revisions = 0
     skipped = 0
     events_created = 0
+    rejected_by_quality = 0
+    quality_rejections: dict[str, int] = {}
+    seen_in_batch: set[str] = set()
+    taxonomy = source_taxonomy(source)
+
+    def reject(reason: str) -> None:
+        nonlocal rejected_by_quality
+        rejected_by_quality += 1
+        quality_rejections[reason] = quality_rejections.get(reason, 0) + 1
+
     for idx, item in enumerate(items):
         normalized = normalize_item(item, idx)
+        batch_key = normalized["url"] or f"ext:{normalized['externalId']}"
+        if batch_key and batch_key in seen_in_batch:
+            reject("duplicate_in_batch")
+            continue
+        quality_reason = assess_item_quality(source, normalized)
+        if quality_reason is not None:
+            reject(quality_reason)
+            continue
+        seen_in_batch.add(batch_key)
         dedupe_key = fingerprint(f"{source.id}:{normalized['externalId']}")
         existing = db.scalar(select(Post).where(Post.dedupe_key == dedupe_key))
         content_fp = fingerprint(f"{normalized['title']}\n{normalized['content']}")
         if existing is not None:
+            if taxonomy["channel"] or taxonomy["subcategory"] or taxonomy["qualityTier"]:
+                existing.raw = {**dict(existing.raw or {}), **taxonomy, "qualityGate": "basic-v2"}
             if existing.fingerprint != content_fp:
                 existing.current_rev += 1
                 existing.fingerprint = content_fp
@@ -520,7 +542,7 @@ def ingest_items(
             origin_family=normalized["originFamily"],
             current_rev=1,
             status="active",
-            raw={"provider": source.provider},
+            raw={"provider": source.provider, **taxonomy, "qualityGate": "basic-v2"},
         )
         db.add(post)
         db.flush()
@@ -556,6 +578,8 @@ def ingest_items(
         "updatedRevisions": updated_revisions,
         "skipped": skipped,
         "eventsCreated": events_created,
+        "rejectedByQuality": rejected_by_quality,
+        "qualityRejections": quality_rejections,
         "suppressDelivery": suppress_delivery,
     }
 

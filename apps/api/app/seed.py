@@ -235,7 +235,12 @@ def _add_post_with_revision(
         origin_family=origin_family,
         current_rev=1,
         status="active",
-        raw={"provider": source.provider, "demo": True},
+        raw={
+            "provider": source.provider, "demo": True,
+            "channel": (source.config or {}).get("channel"),
+            "subcategory": (source.config or {}).get("subcategory"),
+            "qualityTier": (source.config or {}).get("qualityTier"),
+        },
     )
     db.add(post)
     db.flush()
@@ -516,7 +521,12 @@ def seed_demo(db: DBSession) -> dict:
                 rights=rights,
                 schedule_seconds=schedule,
                 state="active",
-                config={"demo": True},
+                config={
+                    "demo": True,
+                    "channel": "hardtech" if sid == "src-demo-eng" else "ai_dev",
+                    "subcategory": "engineering" if sid == "src-demo-eng" else "lab",
+                    "qualityTier": "primary",
+                },
                 cursor=cursor,
                 last_run_at=last_ok,
                 last_ok_at=last_ok,

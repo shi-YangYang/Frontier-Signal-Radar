@@ -63,6 +63,35 @@ from .models import (
 )
 from .policy import ROLE_ACTIONS, can_read, is_active, user_memberships
 
+CONTENT_CHANNELS = frozenset(("ai_dev", "hardtech", "product_business", "industry"))
+
+
+def event_channel_map(db: DBSession, event_ids: List[str]) -> Dict[str, List[str]]:
+    """Derive event content channels from linked evidence sources (most linked first)."""
+    ids = [str(eid) for eid in event_ids if eid]
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(EventEvidence.event_id, Source.config)
+        .join(Evidence, Evidence.id == EventEvidence.evidence_id)
+        .join(Post, Post.id == Evidence.post_id)
+        .join(Source, Source.id == Post.source_id)
+        .where(EventEvidence.event_id.in_(ids))
+    ).all()
+    counts: Dict[str, Dict[str, int]] = {}
+    for event_id, config in rows:
+        if not isinstance(config, dict):
+            continue
+        channel = config.get("channel")
+        if channel not in CONTENT_CHANNELS:
+            continue
+        per_event = counts.setdefault(str(event_id), {})
+        per_event[channel] = per_event.get(channel, 0) + 1
+    return {
+        event_id: sorted(per_channel, key=lambda c: (-per_channel[c], c))
+        for event_id, per_channel in counts.items()
+    }
+
 
 def scope_dict(scope: Scope) -> dict:
     return {
@@ -160,6 +189,7 @@ def source_dict(source: Source) -> dict:
         "degraded" if source.consecutive_failures > 0 else ("paused" if source.state == "paused" else "ok")
     )
     cursor = dict(source.cursor or {})
+    config = source.config if isinstance(source.config, dict) else {}
     return {
         "id": source.id,
         "name": source.name,
@@ -175,6 +205,9 @@ def source_dict(source: Source) -> dict:
         "state": source.state,
         "status": source.state,
         "config": mask_value(source.config or {}),
+        "channel": config.get("channel"),
+        "subcategory": config.get("subcategory"),
+        "qualityTier": config.get("qualityTier") or ("unclassified" if not config.get("catalogId") else None),
         "cursor": cursor,
         "watermark": cursor.get("lastItemId") or cursor.get("lastRunAt") or cursor.get("lastPublishedAt"),
         "lastRunAt": iso(source.last_run_at),
@@ -274,6 +307,8 @@ def safe_channel_dict(channel: Channel) -> dict:
 
 def post_dict(db: DBSession, post, *, include_content: bool = False) -> dict:
     source = db.get(Source, post.source_id)
+    raw = post.raw if isinstance(post.raw, dict) else {}
+    channel = raw.get("channel") if raw.get("channel") in CONTENT_CHANNELS else None
     data = {
         "id": post.id,
         "type": "post",
@@ -294,6 +329,10 @@ def post_dict(db: DBSession, post, *, include_content: bool = False) -> dict:
         "currentRev": post.current_rev,
         "status": post.status,
         "retrievable": post.content_level != "link_only",
+        "channel": channel,
+        "subcategory": raw.get("subcategory"),
+        "sourceTier": raw.get("qualityTier"),
+        "catalogId": raw.get("catalogId"),
     }
     if post.content_level != "link_only":
         data["summary"] = post.summary or (post.content[:280] if post.content else "")
@@ -354,7 +393,14 @@ def _watch_set(db: DBSession, user: User) -> List[Watch]:
     return list(db.scalars(select(Watch).where(Watch.user_id == user.id)).all())
 
 
-def event_item(db: DBSession, user: User, event: Event, *, watches: Optional[List[Watch]] = None) -> dict:
+def event_item(
+    db: DBSession,
+    user: User,
+    event: Event,
+    *,
+    watches: Optional[List[Watch]] = None,
+    channel_map: Optional[Dict[str, List[str]]] = None,
+) -> dict:
     event = event
     ev_count = db.scalar(select(func.count(EventEvidence.id)).where(EventEvidence.event_id == event.id)) or 0
     origin_count = db.scalar(
@@ -391,6 +437,7 @@ def event_item(db: DBSession, user: User, event: Event, *, watches: Optional[Lis
         reasons.append("高影响事件")
     if reduced:
         reasons.append("已减少此类推荐")
+    channels = (channel_map if channel_map is not None else event_channel_map(db, [event.id])).get(event.id, [])
     return {
         "id": event.id,
         "type": "event",
@@ -403,6 +450,8 @@ def event_item(db: DBSession, user: User, event: Event, *, watches: Optional[Lis
         "verification": event.verification,
         "status": event.status,
         "action": event.action,
+        "channel": channels[0] if channels else None,
+        "channels": channels,
         "subject": event.subject,
         "subjectEntityId": event.subject_entity_id,
         "object": event.object,

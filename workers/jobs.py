@@ -372,6 +372,7 @@ def poll_source(
                     "historical": first_poll,
                     "createdPosts": counts.get("createdPosts", 0),
                     "updatedRevisions": counts.get("updatedRevisions", 0),
+                    "rejectedByQuality": counts.get("rejectedByQuality", 0),
                 },
             )
             db.commit()
