@@ -43,16 +43,9 @@ export function BrandWordmark({
   return (
     <div className={cn("flex min-w-0 items-center gap-2.5", className)}>
       <BrandMark size={compact ? 30 : 34} />
-      <div className="min-w-0 leading-none">
-        <p className="truncate text-[15px] font-semibold tracking-tight text-foreground">
-          前沿雷达
-        </p>
-        {!compact ? (
-          <p className="mt-1 truncate text-[10px] font-medium tracking-[0.08em] text-muted-foreground">
-            FRONTIER SIGNAL RADAR
-          </p>
-        ) : null}
-      </div>
+      <p className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+        前沿雷达
+      </p>
     </div>
   );
 }
