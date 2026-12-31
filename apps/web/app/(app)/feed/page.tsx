@@ -223,7 +223,7 @@ function normalizedPosts(payload: unknown): AnyRecord[] {
 
 export default function FeedPage() {
   const { scopeId, scopes, setScopeId } = useSession();
-  const [tab, setTab] = useState<FeedTab>("events");
+  const [tab, setTab] = useState<FeedTab>("posts");
   const [sort, setSort] = useState("latest");
   const [followed, setFollowed] = useState("all");
   const [viewFilter, setViewFilter] = useState("all");
@@ -274,6 +274,7 @@ export default function FeedPage() {
     }
 
     const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "events") setTab("events");
     const querySort = params.get("sort");
     if (querySort === "score") setSort("score");
     if (params.get("followed") === "true") setFollowed("followed");
@@ -380,6 +381,41 @@ export default function FeedPage() {
     window.requestAnimationFrame(() => window.scrollTo({ top: target, behavior: "auto" }));
   }, [isLoading, tab]);
 
+  useEffect(() => {
+    if (!ready || tab !== "posts") return;
+    let cancelled = false;
+    const pullLatest = async () => {
+      if (document.hidden) return;
+      try {
+        const response = await get<unknown>(withQuery("/posts", requestParams));
+        if (cancelled) return;
+        const fresh = normalizedPosts(response.data);
+        setPostsState((current) => {
+          if (current.key !== requestKey) return current;
+          const known = new Set(current.items.map((item) => toText(item.id)));
+          const added = fresh.filter((item) => !known.has(toText(item.id)));
+          const nextTotal = Math.max(current.total, listTotal(response.data, response.meta));
+          if (added.length === 0) {
+            return current.total === nextTotal ? current : { ...current, total: nextTotal };
+          }
+          return {
+            ...current,
+            items: [...added, ...current.items],
+            total: nextTotal,
+            nextCursor: current.nextCursor ?? nextCursorOf(response.data, response.meta),
+          };
+        });
+      } catch {
+        // Keep the readable list on transient background refresh failures.
+      }
+    };
+    const timer = window.setInterval(() => void pullLatest(), 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [ready, tab, requestKey, requestParams]);
+
   const saveScrollPosition = () => {
     try {
       window.sessionStorage.setItem(
@@ -403,13 +439,14 @@ export default function FeedPage() {
   };
 
   const filtersActive =
-    sort !== "latest" ||
-    followed !== "all" ||
-    viewFilter !== "all" ||
-    verification !== "all" ||
     channel !== "all" ||
-    range !== "all" ||
-    minScore !== "all";
+    (tab === "events" &&
+      (sort !== "latest" ||
+        followed !== "all" ||
+        viewFilter !== "all" ||
+        verification !== "all" ||
+        range !== "all" ||
+        minScore !== "all"));
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
@@ -500,18 +537,21 @@ export default function FeedPage() {
   return (
     <PageStack>
       <PageHeader
-        eyebrow="信息流"
-        title="动态"
+        eyebrow="信息聚合"
+        title="全部消息"
         actions={
           <Button
             variant="secondary"
             size="sm"
             className="h-9"
-            onClick={() => void checkForUpdates()}
-            disabled={checking || isLoading || tab !== "events"}
+            onClick={() => {
+              if (tab === "events") void checkForUpdates();
+              else setReloadTick((value) => value + 1);
+            }}
+            disabled={checking || isLoading}
           >
-            <RefreshCw className={cn("size-3.5", checking && "animate-spin")} aria-hidden="true" />
-            {checking ? "正在检查…" : "检查更新"}
+            <RefreshCw className={cn("size-3.5", (checking || isLoading) && "animate-spin")} aria-hidden="true" />
+            {tab === "events" ? (checking ? "正在检查…" : "检查更新") : isLoading ? "刷新中…" : "刷新"}
           </Button>
         }
       />
@@ -526,11 +566,11 @@ export default function FeedPage() {
           variant="pill"
         >
           <TabsList className="bg-muted/70">
+            <TabsTrigger value="posts" icon={<FileText className="size-3.5" aria-hidden="true" />}>
+              全部消息
+            </TabsTrigger>
             <TabsTrigger value="events" icon={<Newspaper className="size-3.5" aria-hidden="true" />}>
               事件
-            </TabsTrigger>
-            <TabsTrigger value="posts" icon={<FileText className="size-3.5" aria-hidden="true" />}>
-              原始资讯
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -545,66 +585,64 @@ export default function FeedPage() {
               className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
             />
           </div>
-          <div className="w-[116px]">
-            <FieldSelect
-              value={sort}
-              onValueChange={setSort}
-              options={SORT_OPTIONS}
-              ariaLabel="排序"
-              disabled={tab === "posts"}
-              className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
-            />
-          </div>
-          <div className="w-[108px]">
-            <FieldSelect
-              value={followed}
-              onValueChange={setFollowed}
-              options={FOLLOW_OPTIONS}
-              ariaLabel="关注筛选"
-              disabled={tab === "posts"}
-              className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
-            />
-          </div>
-          <div className="w-[124px]">
-            <FieldSelect
-              value={viewFilter}
-              onValueChange={setViewFilter}
-              options={VIEW_OPTIONS}
-              ariaLabel="视图"
-              disabled={tab === "posts"}
-              className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
-            />
-          </div>
-          <div className="w-[118px]">
-            <FieldSelect
-              value={verification}
-              onValueChange={setVerification}
-              options={VERIFICATION_OPTIONS}
-              ariaLabel="核验状态"
-              disabled={tab === "posts"}
-              className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
-            />
-          </div>
-          <div className="w-[132px]">
-            <FieldSelect
-              value={range}
-              onValueChange={setRange}
-              options={RANGE_OPTIONS}
-              ariaLabel="时间范围"
-              disabled={tab === "posts"}
-              className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
-            />
-          </div>
-          <div className="w-[124px]">
-            <FieldSelect
-              value={minScore}
-              onValueChange={setMinScore}
-              options={SCORE_OPTIONS}
-              ariaLabel="重要性"
-              disabled={tab === "posts"}
-              className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
-            />
-          </div>
+          {tab === "events" ? (
+            <>
+              <div className="w-[116px]">
+                <FieldSelect
+                  value={sort}
+                  onValueChange={setSort}
+                  options={SORT_OPTIONS}
+                  ariaLabel="排序"
+                  className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
+                />
+              </div>
+              <div className="w-[108px]">
+                <FieldSelect
+                  value={followed}
+                  onValueChange={setFollowed}
+                  options={FOLLOW_OPTIONS}
+                  ariaLabel="关注筛选"
+                  className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
+                />
+              </div>
+              <div className="w-[124px]">
+                <FieldSelect
+                  value={viewFilter}
+                  onValueChange={setViewFilter}
+                  options={VIEW_OPTIONS}
+                  ariaLabel="视图"
+                  className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
+                />
+              </div>
+              <div className="w-[118px]">
+                <FieldSelect
+                  value={verification}
+                  onValueChange={setVerification}
+                  options={VERIFICATION_OPTIONS}
+                  ariaLabel="核验状态"
+                  className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
+                />
+              </div>
+              <div className="w-[132px]">
+                <FieldSelect
+                  value={range}
+                  onValueChange={setRange}
+                  options={RANGE_OPTIONS}
+                  ariaLabel="时间范围"
+                  className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
+                />
+              </div>
+              <div className="w-[124px]">
+                <FieldSelect
+                  value={minScore}
+                  onValueChange={setMinScore}
+                  options={SCORE_OPTIONS}
+                  ariaLabel="重要性"
+                  className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
+                />
+              </div>
+            </>
+          ) : null}
           {filtersActive ? (
             <Button variant="ghost" size="sm" onClick={resetFilters} className="h-8">
               <FilterX className="size-3.5" aria-hidden="true" />
@@ -629,19 +667,18 @@ export default function FeedPage() {
 
       {isLoading ? (
         <div className="space-y-3">
-          <LoadingState label="正在加载动态…" rows={4} />
-          <LoadingState label="正在整理来源与理由…" rows={3} />
+          <LoadingState label="正在加载消息…" rows={4} />
         </div>
       ) : error ? (
         <ErrorState
           error={error}
-          title={tab === "posts" ? "原始资讯暂时无法加载" : "动态暂时无法加载"}
+          title={tab === "posts" ? "消息暂时无法加载" : "事件暂时无法加载"}
           onRetry={() => setReloadTick((value) => value + 1)}
         />
       ) : items.length === 0 ? (
         <EmptyState
           icon={tab === "events" ? Newspaper : FileText}
-          title={tab === "events" ? "当前条件没有匹配的事件" : "当前条件没有原始资讯"}
+          title={tab === "events" ? "当前条件没有匹配的事件" : "还没有收到消息"}
           action={
             filtersActive ? (
               <Button variant="secondary" size="sm" onClick={resetFilters}>

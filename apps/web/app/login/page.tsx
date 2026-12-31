@@ -49,17 +49,17 @@ function parseProviders(payload: unknown): { local: boolean; oidc: OidcProvider[
 }
 
 function safeNext(raw: string | null): string {
-  if (!raw) return "/today";
+  if (!raw) return "/feed";
   if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || /[\u0000-\u001f]/.test(raw)) {
-    return "/today";
+    return "/feed";
   }
   try {
     const url = new URL(raw, window.location.origin);
-    if (url.origin !== window.location.origin) return "/today";
-    if (url.pathname === "/login" || url.pathname.startsWith("/login/")) return "/today";
+    if (url.origin !== window.location.origin) return "/feed";
+    if (url.pathname === "/login" || url.pathname.startsWith("/login/")) return "/feed";
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
-    return "/today";
+    return "/feed";
   }
 }
 

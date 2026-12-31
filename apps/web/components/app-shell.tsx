@@ -14,7 +14,6 @@ import {
   Bell,
   Bookmark,
   Building2,
-  BookOpen,
   ChevronDown,
   Compass,
   Crosshair,
@@ -23,7 +22,6 @@ import {
   FolderKanban,
   LogOut,
   Menu,
-  Radar,
   Radio,
   RefreshCw,
   Rss,
@@ -62,12 +60,20 @@ type NavGroup = { title: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    title: "开始",
+    title: "聚合",
     items: [
-      { href: "/today", label: "今日", icon: Radar },
-      { href: "/feed", label: "动态", icon: Radio },
-      { href: "/polling", label: "消息轮询", icon: RefreshCw },
-      { href: "/guide", label: "使用指南", icon: BookOpen },
+      { href: "/feed", label: "全部消息", icon: Radio },
+      { href: "/polling", label: "轮询状态", icon: RefreshCw },
+      { href: "/search", label: "搜索", icon: Search },
+      { href: "/submit", label: "提交线索", icon: Send },
+    ],
+  },
+  {
+    title: "我的",
+    items: [
+      { href: "/watch", label: "关注", icon: Eye },
+      { href: "/me#collections", label: "收藏", icon: Bookmark },
+      { href: "/me", label: "我的", icon: UserRound },
     ],
   },
   {
@@ -90,15 +96,6 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/rules", label: "规则", icon: Workflow },
     ],
   },
-  {
-    title: "个人",
-    items: [
-      { href: "/watch", label: "关注", icon: Eye },
-      { href: "/me#collections", label: "收藏", icon: Bookmark },
-      { href: "/submit", label: "提交", icon: Send },
-      { href: "/me", label: "我的", icon: UserRound },
-    ],
-  },
 ];
 
 const ADMIN_GROUP: NavGroup = {
@@ -112,9 +109,9 @@ const ADMIN_GROUP: NavGroup = {
 };
 
 const MOBILE_NAV = [
-  { href: "/today", label: "今日", icon: Radar, match: ["/today"] },
-  { href: "/feed", label: "动态", icon: Radio, match: ["/feed", "/events"] },
+  { href: "/feed", label: "消息", icon: Radio, match: ["/feed", "/events"] },
   { href: "/polling", label: "轮询", icon: RefreshCw, match: ["/polling"] },
+  { href: "/search", label: "搜索", icon: Search, match: ["/search"] },
   {
     href: "/trends",
     label: "研究",
@@ -134,7 +131,7 @@ function isNavActive(item: NavItem, pathname: string, hash: string): boolean {
     if (anchor) return pathname === "/me" && hash === `#${anchor}`;
     return pathname === "/me" && hash !== "#collections";
   }
-  if (path === "/today" || path === "/feed") return pathname === path;
+  if (path === "/feed") return pathname === "/feed" || matchesPath(pathname, "/events");
   return matchesPath(pathname, path);
 }
 
@@ -321,15 +318,6 @@ function AvatarMenu() {
               <UserRound className="size-4 text-muted-foreground" aria-hidden="true" />
               个人中心
             </Link>
-            <Link
-              href="/guide"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted"
-            >
-              <BookOpen className="size-4 text-muted-foreground" aria-hidden="true" />
-              使用指南
-            </Link>
             {canAdmin ? (
               <Link
                 href={isAdmin ? "/admin/review" : "/admin/ops"}
@@ -341,15 +329,6 @@ function AvatarMenu() {
                 管理入口
               </Link>
             ) : null}
-            <Link
-              href="/start"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted"
-            >
-              <Compass className="size-4 text-muted-foreground" aria-hidden="true" />
-              新手引导
-            </Link>
           </div>
           <div className="border-t border-border/70 pt-1">
             <button
@@ -442,7 +421,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Desktop sidebar — 224px */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[224px] flex-col border-r border-border/80 bg-card/75 backdrop-blur-xl md:flex">
         <div className="flex h-16 shrink-0 items-center border-b border-border/70 px-5">
-          <Link href="/today" className="rounded-lg" aria-label="Frontier Signal Radar">
+          <Link href="/feed" className="rounded-lg" aria-label="Frontier Signal Radar">
             <BrandWordmark />
           </Link>
         </div>

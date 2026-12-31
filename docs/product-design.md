@@ -5,8 +5,8 @@
 ## 0. 模块地图与阅读方式
 
 ```
-用户端（/today 为首页）
-  阅读：今日 /today · 动态 /feed · 事件详情 /events/:id · 搜索 /search
+用户端（/feed 为默认首页；/today 兼容重定向到 /feed）
+  聚合：全部消息 /feed · 轮询状态 /polling · 搜索 /search · 提交线索 /submit · 事件详情 /events/:id
   研究：趋势 /trends · 竞品监控 /competitors · 实体 /entities/:id · 专题 /topics/:id · 研究问答 /ask
   协作：团队空间 /team · 任务 /tasks · 报告 /reports · 通知 /inbox · 规则 /rules
   个人：关注 /watch · 提交情报 /submit · 个人中心 /me

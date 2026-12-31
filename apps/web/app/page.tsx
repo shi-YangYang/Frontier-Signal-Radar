@@ -13,7 +13,7 @@ export default function HomePage() {
   useEffect(() => {
     if (loading) return;
     if (me) {
-      router.replace("/today");
+      router.replace("/feed");
       return;
     }
     if (error?.status === 401) router.replace("/login");

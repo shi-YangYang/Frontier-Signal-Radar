@@ -29,8 +29,8 @@ export default function GlobalError({
             <RotateCcw className="size-4" aria-hidden="true" />
             重新加载
           </Button>
-          <Link href="/today" className={buttonClass("secondary", "md")}>
-            返回今日
+          <Link href="/feed" className={buttonClass("secondary", "md")}>
+            返回消息
           </Link>
         </div>
       </div>

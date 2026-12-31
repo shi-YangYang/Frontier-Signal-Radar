@@ -113,7 +113,7 @@ export default function StartPage() {
       });
       await refresh();
       toast.success("引导设置已保存");
-      router.replace("/today");
+      router.replace("/feed");
     } catch (err) {
       setSaveError(toApiError(err).message || "保存失败，请稍后重试。");
     } finally {
@@ -127,7 +127,7 @@ export default function StartPage() {
     try {
       await patch("/me/preferences", { onboardingDone: true });
       await refresh();
-      router.replace("/today");
+      router.replace("/feed");
     } catch (err) {
       setSaveError(toApiError(err).message || "暂时无法跳过，请稍后重试。");
       setSaving(false);
@@ -155,7 +155,7 @@ export default function StartPage() {
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 backdrop-blur-xl">
         <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link href="/today" aria-label="Frontier Signal Radar">
+          <Link href="/feed" aria-label="Frontier Signal Radar">
             <BrandWordmark compact />
           </Link>
           <div className="flex items-center gap-1.5">

@@ -256,7 +256,7 @@ export function EmptyState({
 export function AccessDenied({
   title = "内容不可用或无权访问",
   description = "当前账号没有查看此页面的权限。如需访问，请联系管理员或团队负责人。",
-  backHref = "/today",
+  backHref = "/feed",
 }: {
   title?: string;
   description?: string;
@@ -275,7 +275,7 @@ export function AccessDenied({
       <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">{description}</p>
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
         <Link href={backHref} className={buttonClass("primary", "md")}>
-          返回今日
+          返回消息
         </Link>
       </div>
     </div>
