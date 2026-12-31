@@ -65,7 +65,7 @@ from app.models import (
     User,
 )
 from app.policy import can_read, readable_condition
-from app.services import ai, channel_adapters, collect, delivery as delivery_service, rules_engine, runtime_policy
+from app.services import ai, backup as backup_service, channel_adapters, collect, delivery as delivery_service, rules_engine, runtime_policy
 
 logger = logging.getLogger("fsr.workers")
 
@@ -1628,8 +1628,9 @@ def maintenance(*, now: Any = None) -> Dict[str, Any]:
 
 
 def run_restore_drill(backup_id: Optional[str] = None, *, now: Any = None) -> Dict[str, Any]:
-    """记录一次恢复演练检查清单；不执行真实覆盖，不修改任何业务数据。"""
+    """非破坏性校验备份清单文件（存在/大小/校验和/JSON）；不执行恢复，不修改业务数据。"""
     moment = _parse_now(now)
+    settings = get_settings()
     db = app_db.SessionLocal()
     try:
         backup: Optional[Backup]
@@ -1638,7 +1639,7 @@ def run_restore_drill(backup_id: Optional[str] = None, *, now: Any = None) -> Di
         else:
             backup = db.scalar(select(Backup).order_by(Backup.created_at.desc()).limit(1))
         checks: Dict[str, Any] = {
-            "mode": "record_only",
+            "mode": "artifact_verification",
             "dataOverwritten": False,
             "isolatedRestoreExecuted": False,
             "backupFound": backup is not None,
@@ -1658,15 +1659,23 @@ def run_restore_drill(backup_id: Optional[str] = None, *, now: Any = None) -> Di
                     "sizeBytes": int(backup.size_bytes or 0),
                 }
             )
+            artifact = backup_service.verify_backup_artifact(backup, settings.storage_dir)
+            checks.update({
+                "artifactOk": artifact["ok"],
+                "artifactFilePresent": artifact["filePresent"],
+                "artifactSizeBytes": artifact["sizeBytes"],
+                "artifactChecks": artifact["checks"],
+            })
             ok = (
                 backup.status in ("completed", "verified")
                 and bool(backup.checksum)
                 and bool(manifest)
                 and int(backup.size_bytes or 0) > 0
+                and artifact["ok"]
             )
             status = "completed" if ok else "failed"
             if not ok:
-                checks["reason"] = "backup_metadata_incomplete"
+                checks["reason"] = "backup_artifact_invalid"
         drill = RestoreDrill(
             backup_id=backup.id if backup is not None else None,
             status=status,
@@ -1689,6 +1698,7 @@ def run_restore_drill(backup_id: Optional[str] = None, *, now: Any = None) -> Di
                 "backupId": backup.id if backup is not None else None,
                 "status": status,
                 "dataOverwritten": False,
+                "artifactVerified": status == "completed",
                 "recordOnly": True,
             },
         )
@@ -1698,6 +1708,7 @@ def run_restore_drill(backup_id: Optional[str] = None, *, now: Any = None) -> Di
             "drillId": drill.id,
             "backupId": backup.id if backup is not None else None,
             "recordOnly": True,
+            "artifactVerified": status == "completed",
             "checks": checks,
         }
     finally:

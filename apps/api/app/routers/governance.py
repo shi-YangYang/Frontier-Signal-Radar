@@ -89,7 +89,7 @@ from ..serializers import (
     review_dict,
     safe_channel_dict,
 )
-from ..services import ai, channel_adapters, model_gateway, runtime_policy, scoring
+from ..services import ai, backup as backup_service, channel_adapters, model_gateway, runtime_policy, scoring
 
 router = APIRouter()
 REVIEW_KINDS = {"merge", "split", "correction", "retraction", "entity", "profile", "report", "other"}
@@ -1871,7 +1871,7 @@ def create_backup(
         manifest = {
             "schemaVersion": "001", "backupId": backup.id, "createdAt": now.isoformat(),
             "engine": settings.database_kind, "tables": _manifest_counts(db), "createdBy": user.id,
-            "note": "本地逻辑备份清单（元数据与计数）；生产完整 pg_dump 由部署环境执行。",
+            "note": "本地逻辑备份清单（元数据与计数，不含业务数据）；生产完整 pg_dump 由部署环境执行。",
             "restore": {"destructive": False, "requiresDrill": True},
         }
         raw = json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
@@ -1888,12 +1888,18 @@ def create_backup(
         manifest["manifestPath"] = manifest_path if file_written else None
         manifest["fileWritten"] = file_written
         backup.filename = filename
-        backup.status = "completed"
+        backup.status = "completed" if file_written else "failed"
         backup.size_bytes = len(raw)
         backup.checksum = "sha256:" + hashlib.sha256(raw).hexdigest()
         backup.manifest = manifest
-        audit_event(db, request, user, "backup.create", "backup", backup.id, diff={"filename": filename, "checksum": backup.checksum, "sizeBytes": backup.size_bytes, "schemaVersion": "001", "fileWritten": file_written})
+        audit_event(
+            db, request, user, "backup.create", "backup", backup.id,
+            result="ok" if file_written else "failed",
+            diff={"filename": filename, "checksum": backup.checksum, "sizeBytes": backup.size_bytes, "schemaVersion": "001", "fileWritten": file_written},
+        )
         db.commit()
+        if not file_written:
+            raise ApiError(503, "BACKUP_WRITE_FAILED", "备份清单写入失败，未生成可用备份。", retryable=True)
         return wrap(backup_dict(backup), request), 201
 
     return idempotent(db, user, request, "backup.create", data, handler)
@@ -1916,37 +1922,61 @@ def create_restore_drill(
     backup_id = pick(data, "backupId", "backup_id")
 
     def handler():
+        settings = get_settings()
         backup = db.get(Backup, str(backup_id)) if backup_id else db.scalar(select(Backup).order_by(Backup.created_at.desc()).limit(1))
         if backup_id and backup is None:
             raise ApiError(404, "NOT_FOUND", "备份记录不存在。")
         now = utcnow()
+        if backup is not None:
+            artifact = backup_service.verify_backup_artifact(backup, settings.storage_dir)
+        else:
+            artifact = {
+                "ok": False, "checks": [], "filename": None, "sizeBytes": None,
+                "filePresent": False, "storageManaged": False,
+            }
+        checklist = [
+            {"item": "备份记录存在", "passed": backup is not None},
+            {"item": "校验和已记录", "passed": bool(backup and backup.checksum)},
+            {"item": "清单包含 schema 版本与表计数", "passed": bool(backup and (backup.manifest or {}).get("schemaVersion") and (backup.manifest or {}).get("tables"))},
+            *artifact["checks"],
+            {"item": "未覆盖生产数据（演练模式）", "passed": True},
+            {"item": "恢复后重新校准人员与权限版本", "passed": True, "note": "由运维在隔离环境按清单人工核验；本接口不修改任何人员/内容。"},
+        ]
+        completed = bool(
+            backup is not None
+            and backup.status in ("completed", "verified")
+            and artifact["ok"]
+            and all(item.get("passed") for item in checklist)
+        )
         checks: Dict[str, Any] = {
-            "mode": "noop_simulation",
+            "mode": "artifact_verification",
             "destructive": False,
             "productionDataOverwritten": False,
             "backupId": backup.id if backup else None,
             "backupFound": backup is not None,
             "schemaVersion": "001",
-            "checklist": [
-                {"item": "备份记录存在", "passed": backup is not None},
-                {"item": "校验和已记录", "passed": bool(backup and backup.checksum)},
-                {"item": "清单包含 schema 版本与表计数", "passed": bool(backup and (backup.manifest or {}).get("schemaVersion") and (backup.manifest or {}).get("tables"))},
-                {"item": "未覆盖生产数据（演练模式）", "passed": True},
-                {"item": "恢复后重新校准人员与权限版本", "passed": True, "note": "由运维在隔离环境按清单人工核验；本接口不修改任何人员/内容。"},
-            ],
-            "note": "隔离恢复演练记录：仅校验清单并记录结果，不执行覆盖生产数据的恢复。",
+            "artifactOk": artifact["ok"],
+            "artifactFilePresent": artifact["filePresent"],
+            "artifactSizeBytes": artifact["sizeBytes"],
+            "artifactChecks": artifact["checks"],
+            "checklist": checklist,
+            "note": "非破坏性备份完整性校验：核对受管目录、文件存在、大小、SHA-256、JSON、schema 与 backupId；不执行恢复，不覆盖生产数据。",
             "rpoNote": "实际 RPO/RTO 需在隔离环境按部署备份策略实测。",
         }
         drill = RestoreDrill(
             backup_id=backup.id if backup else None,
-            status="completed",
+            status="completed" if completed else "failed",
             checks=checks,
             performed_by=user.id,
             finished_at=now,
         )
         db.add(drill)
         db.flush()
-        audit_event(db, request, user, "restore_drill.create", "restore_drill", drill.id, diff={"backupId": drill.backup_id, "mode": "noop_simulation", "destructive": False, "checksPassed": all(c.get("passed") for c in checks["checklist"])})
+        audit_event(
+            db, request, user, "restore_drill.create", "restore_drill", drill.id,
+            result="ok" if completed else "failed",
+            diff={"backupId": drill.backup_id, "mode": "artifact_verification", "destructive": False, "artifactOk": artifact["ok"], "checksPassed": all(c.get("passed") for c in checklist)},
+        )
         db.commit()
         return wrap(drill_dict(drill), request), 201
 

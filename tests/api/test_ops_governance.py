@@ -233,3 +233,93 @@ def test_review_list_permissions_and_rejection_keeps_event_unchanged(employee, r
     assert rejected.json()["data"]["status"] == "rejected"
     detail = employee.get("/api/v1/events/evt-1").json()["data"]
     assert detail["event"]["verification"] == "verified" and detail["event"]["currentRev"] == 1
+
+
+def test_restore_drill_verifies_backup_artifact_integrity(admin, auditor, backend):
+    from app.services import backup as backup_service
+    from workers.jobs import run_restore_drill
+
+    assert backup_service.backup_file_path("../outside.json") is None
+    assert backup_service.backup_file_path("nested/outside.json") is None
+
+    backup_response = auditor.post("/api/v1/backups", json={})
+    assert backup_response.status_code == 201, backup_response.text
+    backup = backup_response.json()["data"]
+    backup_id = backup["id"]
+    artifact_path = backup["manifest"]["manifestPath"]
+    assert os.path.isfile(artifact_path)
+    original = open(artifact_path, "rb").read()
+
+    intact = auditor.post("/api/v1/restore-drills", json={"backupId": backup_id})
+    assert intact.status_code == 201, intact.text
+    intact_data = intact.json()["data"]
+    assert intact_data["status"] == "completed"
+    assert intact_data["checks"]["mode"] == "artifact_verification"
+    assert intact_data["checks"]["artifactOk"] is True
+    assert intact_data["checks"]["artifactFilePresent"] is True
+    assert intact_data["checks"]["productionDataOverwritten"] is False
+    assert all(item["passed"] for item in intact_data["checks"]["checklist"])
+    assert any(item["item"] == "文件 SHA-256 与记录一致" and item["passed"] for item in intact_data["checks"]["checklist"])
+
+    worker_ok = run_restore_drill(backup_id)
+    assert worker_ok["status"] == "completed" and worker_ok["artifactVerified"] is True
+    assert worker_ok["checks"]["artifactOk"] is True
+    assert worker_ok["checks"]["isolatedRestoreExecuted"] is False
+    assert worker_ok["checks"]["dataOverwritten"] is False
+
+    with open(artifact_path, "wb") as handle:
+        handle.write(original + b"\nTAMPERED")
+    tampered = auditor.post("/api/v1/restore-drills", json={"backupId": backup_id})
+    assert tampered.status_code == 201, tampered.text
+    tampered_data = tampered.json()["data"]
+    assert tampered_data["status"] == "failed"
+    assert tampered_data["checks"]["artifactOk"] is False
+    failed_items = {item["item"] for item in tampered_data["checks"]["checklist"] if not item["passed"]}
+    assert "文件大小与记录一致" in failed_items
+    assert "文件 SHA-256 与记录一致" in failed_items
+    assert tampered_data["checks"]["productionDataOverwritten"] is False
+    worker_bad = run_restore_drill(backup_id)
+    assert worker_bad["status"] == "failed" and worker_bad["artifactVerified"] is False
+    assert worker_bad["checks"]["reason"] == "backup_artifact_invalid"
+
+    with open(artifact_path, "wb") as handle:
+        handle.write(original)
+    restored = auditor.post("/api/v1/restore-drills", json={"backupId": backup_id})
+    assert restored.json()["data"]["status"] == "completed"
+
+    os.remove(artifact_path)
+    missing = auditor.post("/api/v1/restore-drills", json={"backupId": backup_id})
+    assert missing.status_code == 201, missing.text
+    missing_data = missing.json()["data"]
+    assert missing_data["status"] == "failed"
+    assert missing_data["checks"]["artifactFilePresent"] is False
+    assert missing_data["checks"]["artifactOk"] is False
+    worker_missing = run_restore_drill(backup_id)
+    assert worker_missing["status"] == "failed" and worker_missing["artifactVerified"] is False
+
+
+def test_backup_write_failure_is_not_reported_as_completed(auditor, session, monkeypatch):
+    from app.routers import governance as governance_router
+
+    def fail_makedirs(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(governance_router.os, "makedirs", fail_makedirs)
+    response = auditor.post("/api/v1/backups", json={})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "BACKUP_WRITE_FAILED"
+
+    session.expire_all()
+    row = session.scalar(select(Backup).order_by(Backup.created_at.desc(), Backup.id.desc()).limit(1))
+    assert row is not None and row.status == "failed"
+    assert row.manifest.get("fileWritten") is False and row.manifest.get("manifestPath") is None
+    audit = session.scalar(
+        select(AuditLog)
+        .where(AuditLog.action == "backup.create")
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(1)
+    )
+    assert audit is not None and audit.result == "failed"
+    admin_backups = auditor.get("/api/v1/backups")
+    assert admin_backups.status_code == 200
+    assert any(item["id"] == row.id and item["status"] == "failed" for item in admin_backups.json()["data"]["items"])
