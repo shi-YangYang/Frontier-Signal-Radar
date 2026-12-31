@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -150,7 +150,10 @@ def test_entities_timeline_compare_and_create_guards(employee, analyst):
 def test_rule_preview_is_side_effect_free_and_explains_suppression(analyst, session):
     before_deliveries = session.query(Delivery).count()
     before_inbox = session.query(InboxItem).count()
-    daytime = "2026-12-30T02:00:00+00:00"  # 10:00 Asia/Shanghai
+    real_now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    daytime_dt = real_now.replace(hour=2, minute=0)
+    quiet_dt = real_now.replace(hour=15, minute=0)
+    daytime = daytime_dt.isoformat()  # 10:00 Asia/Shanghai
     price_rule = analyst.post("/api/v1/rules/preview", json={"ruleId": "rule-demo-price", "now": daytime, "lookbackDays": 14})
     assert price_rule.status_code == 200, price_rule.text
     p = price_rule.json()["data"]
@@ -160,12 +163,12 @@ def test_rule_preview_is_side_effect_free_and_explains_suppression(analyst, sess
     quiet = analyst.post("/api/v1/rules/preview", json={
         "predicate": {"field": "score", "op": "gte", "value": 0}, "scopeId": "team-product",
         "timezone": "Asia/Shanghai", "quiet": {"from": "22:00", "to": "08:00"}, "dailyLimit": 10,
-        "lookbackDays": 14, "now": "2026-12-30T15:00:00+00:00",  # 23:00 local
+        "lookbackDays": 14, "now": quiet_dt.isoformat(),  # 23:00 local
     })
     assert quiet.status_code == 200, quiet.text
     q = quiet.json()["data"]
     assert q["matched"] == 4 and q["immediate"] == 0 and q["deferred"] == 4 and q["sent"] == 0
-    assert q["nextDeferredAt"] and "2026-12-31" in q["nextDeferredAt"]
+    assert q["nextDeferredAt"] and (quiet_dt.date() + timedelta(days=1)).isoformat() in q["nextDeferredAt"]
 
     limited = analyst.post("/api/v1/rules/preview", json={
         "predicate": {"field": "score", "op": "gte", "value": 0}, "scopeId": "team-product",
