@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 统一 FSR Compose 栈入口（通常由 Makefile 调用）：
-#   make up / make admin / make demo / make logs / make ps / make down / make config
+#   make up / make dev-docker / make admin / make demo / make logs / make ps / make down / make config
 # 仍可使用完整 Compose 命令，但请显式传入 --env-file infra/.env。
 set -euo pipefail
 
@@ -10,6 +10,7 @@ cd "$ROOT"
 ENV_FILE="${FSR_ENV_FILE:-$ROOT/infra/.env}"
 ENV_EXAMPLE="${FSR_ENV_EXAMPLE:-$ROOT/infra/.env.example}"
 COMPOSE_FILE="$ROOT/infra/docker-compose.yml"
+DEV_COMPOSE_FILE="$ROOT/infra/docker-compose.dev.yml"
 
 usage() {
   cat <<'EOF'
@@ -17,6 +18,7 @@ usage() {
 
   env               仅创建并校验 infra/.env（首次自动随机化本地密钥）
   up                构建并启动完整 Compose 栈（首次自动创建 infra/.env）
+  dev-up            构建并启动 Docker 开发栈（API/Web 热更新）
   ps                查看服务状态
   logs [服务...]     跟随日志；默认 api worker beat
   admin [邮箱]       创建首个管理员（交互输入密码）
@@ -32,9 +34,14 @@ die() {
   exit 1
 }
 
-need_docker() {
+need_compose_cli() {
   command -v docker >/dev/null 2>&1 || die "未找到 docker，请先安装 Docker Engine 24+。"
   docker compose version >/dev/null 2>&1 || die "未找到 Docker Compose v2，请确认 docker compose 可用。"
+}
+
+need_docker() {
+  need_compose_cli
+  docker info >/dev/null 2>&1 || die "Docker 已安装但守护进程未运行，请先启动 Docker Desktop 或 dockerd 后重试。"
 }
 
 random_hex() {
@@ -90,6 +97,29 @@ compose() {
   docker compose --env-file "$env_file" -f "$COMPOSE_FILE" "$@"
 }
 
+compose_dev() {
+  local env_file="$1"
+  shift
+  docker compose --env-file "$env_file" -f "$COMPOSE_FILE" -f "$DEV_COMPOSE_FILE" "$@"
+}
+
+ensure_host_dev_stopped() {
+  local api_port="${API_PORT:-8000}"
+  local web_port="${WEB_PORT:-3000}"
+  local health_html login_html
+  if ! command -v curl >/dev/null 2>&1; then
+    return 0
+  fi
+  health_html="$(curl -fsS --max-time 1 "http://127.0.0.1:${api_port}/health" 2>/dev/null || true)"
+  if printf '%s' "$health_html" | grep -q '"service":"fsr-api"'; then
+    die "检测到本机开发进程正在运行（API ${api_port}）。请先在 make dev 的终端按 Ctrl+C 停止，再启动 Docker 模式。"
+  fi
+  login_html="$(curl -fsS --max-time 1 "http://127.0.0.1:${web_port}/login" 2>/dev/null || true)"
+  if printf '%s' "$login_html" | grep -q 'Frontier Signal Radar'; then
+    die "检测到本机开发进程正在运行（Web ${web_port}）。请先在 make dev 的终端按 Ctrl+C 停止，再启动 Docker 模式。"
+  fi
+}
+
 http_port() {
   local port
   port="$(awk -F= '$1 == "FSR_HTTP_PORT" { print $2; exit }' "$ENV_FILE" 2>/dev/null || true)"
@@ -108,18 +138,35 @@ case "$cmd" in
     echo "==> $ENV_FILE 已就绪。"
     ;;
   config)
-    need_docker
+    need_compose_cli
     [[ -f "$ENV_EXAMPLE" ]] || die "未找到环境模板 ${ENV_EXAMPLE}。"
     compose "$ENV_EXAMPLE" config -q
-    echo "==> Compose 配置有效（基于 ${ENV_EXAMPLE}）。"
+    [[ -f "$DEV_COMPOSE_FILE" ]] || die "未找到 Docker 开发配置：${DEV_COMPOSE_FILE}。"
+    compose_dev "$ENV_EXAMPLE" config -q
+    echo "==> Compose 配置有效（含 Docker 开发叠加配置，基于 ${ENV_EXAMPLE}）。"
     ;;
   up)
     need_docker
     ensure_env
-    compose "$ENV_FILE" up -d --build
+    ensure_host_dev_stopped
+    if ! compose "$ENV_FILE" up -d --build; then
+      die "Compose 栈启动失败。请查看上方日志；常见原因：8080/8443 端口被占用、镜像构建失败或网络不可达。"
+    fi
     compose "$ENV_FILE" ps
     echo "==> 容器已启动，健康检查通常需要数秒。入口: http://localhost:$(http_port)"
     echo "    首次使用请运行: make admin"
+    ;;
+  dev-up)
+    need_docker
+    ensure_env
+    ensure_host_dev_stopped
+    [[ -f "$DEV_COMPOSE_FILE" ]] || die "未找到 Docker 开发配置：${DEV_COMPOSE_FILE}。"
+    if ! compose_dev "$ENV_FILE" up -d --build; then
+      die "Docker 开发栈启动失败。请查看上方日志；常见原因：8080/8443 端口被占用、镜像构建失败或网络不可达。"
+    fi
+    compose_dev "$ENV_FILE" ps
+    echo "==> Docker 开发模式已启动（API/Web 热更新）：http://localhost:$(http_port)"
+    echo "    日志: make logs SERVICES=\"api web nginx\"；停止: make down"
     ;;
   ps)
     need_docker
@@ -153,7 +200,11 @@ case "$cmd" in
   down)
     need_docker
     ensure_env
-    compose "$ENV_FILE" down
+    if [[ -f "$DEV_COMPOSE_FILE" ]]; then
+      compose_dev "$ENV_FILE" down
+    else
+      compose "$ENV_FILE" down
+    fi
     ;;
   *)
     usage >&2

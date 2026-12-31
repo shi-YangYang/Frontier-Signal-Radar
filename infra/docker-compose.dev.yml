@@ -1,0 +1,80 @@
+# FSR Docker 开发栈叠加配置（与 infra/docker-compose.yml 一起使用）：
+#   make dev-docker
+#
+# 与生产/预发布栈的区别：
+# - api 使用 uvicorn --reload，源码只读挂载，改 Python 后自动重载；
+# - web 使用 Dockerfile.web 的 dev 目标（next dev），源码只读挂载，改前端后热更新；
+# - worker/beat 复用同一源码挂载（Celery 不会自动重载，重启容器后生效）；
+# - 入口仍是 Nginx 的 http://localhost:8080，PostgreSQL/Redis/数据卷与 make up 一致。
+# 请只通过 make dev-docker 使用本文件；切回 make dev 时脚本会自动停止 Docker 栈。
+
+services:
+  api:
+    environment:
+      FSR_ENV: development
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        alembic upgrade head
+        exec uvicorn app.main:app \
+          --host 0.0.0.0 \
+          --port 8000 \
+          --reload \
+          --reload-dir /app/app \
+          --reload-dir /app/workers
+    volumes:
+      - ../apps/api/app:/app/app:ro
+      - ../apps/api/alembic:/app/alembic:ro
+      - ../apps/api/alembic.ini:/app/alembic.ini:ro
+      - ../workers:/app/workers:ro
+      - ../packages:/app/packages:ro
+      - ../scripts:/app/scripts:ro
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  worker:
+    environment:
+      FSR_ENV: development
+    volumes:
+      - ../apps/api/app:/app/app:ro
+      - ../workers:/app/workers:ro
+      - ../packages:/app/packages:ro
+
+  beat:
+    environment:
+      FSR_ENV: development
+    volumes:
+      - ../apps/api/app:/app/app:ro
+      - ../workers:/app/workers:ro
+      - ../packages:/app/packages:ro
+
+  web:
+    image: fsr-web:dev
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.web
+      target: dev
+    environment:
+      NODE_ENV: development
+      NEXT_TELEMETRY_DISABLED: "1"
+      FSR_API_BASE_URL: http://api:8000
+    command: ["npm", "run", "dev"]
+    volumes:
+      - ../apps/web/app:/app/app:ro
+      - ../apps/web/components:/app/components:ro
+      - ../apps/web/lib:/app/lib:ro
+      - ../apps/web/public:/app/public:ro
+      - ../apps/web/next.config.ts:/app/next.config.ts:ro
+      - ../apps/web/postcss.config.mjs:/app/postcss.config.mjs:ro
+      - ../apps/web/tsconfig.json:/app/tsconfig.json:ro
+      - ../apps/web/package.json:/app/package.json:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s

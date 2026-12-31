@@ -206,6 +206,31 @@ npm --prefix apps/web run dev                                    # http://127.0.
 - Compose 的 API 镜像默认通过 Debian 软件源安装 `chromium`、`fonts-noto-cjk`、`fonts-liberation`（不依赖 Playwright CDN），运行时优先使用 `FSR_CHROMIUM_EXECUTABLE` 或 `/usr/bin/chromium`；若不需要 PDF，可设 `INSTALL_PDF_BROWSER=0` 构建（如 `INSTALL_PDF_BROWSER=0 docker compose ... build api`），此时 PDF 导出明确返回 503 `PDF_RENDERER_UNAVAILABLE`，Markdown/CSV/HTML 仍可用。
 - 一键启动：`make dev`（调用 `scripts/dev-up.sh`，使用 `.venv`、SQLite 默认 `./data/fsr.sqlite3`，同时启动 API 与 Web；`FSR_API_BASE_URL` 默认指向本地 API）。
 - 开发模式不启动 Docker：若 FSR 的 Compose 栈正在运行，`make dev` 会先执行 `docker compose ... down`（保留数据卷），再启动本地进程。
+
+### 11.1 Docker 开发模式（API/Web 热更新）
+
+```bash
+make dev-docker   # 构建并启动开发栈；入口 http://localhost:8080
+```
+
+- 使用 `infra/docker-compose.yml` + `infra/docker-compose.dev.yml`：API 以 `uvicorn --reload` 运行，Web 以 `next dev` 运行（`Dockerfile.web` 的 `dev` 目标），前后端源码只读挂载进容器实现热更新；PostgreSQL/Redis/Worker/Beat/Nginx 均在容器内。
+- worker/beat 复用源码挂载，但 Celery 不自动重载；修改任务代码后重启：`docker compose --env-file infra/.env -f infra/docker-compose.yml -f infra/docker-compose.dev.yml restart worker beat`。
+- 与 `make dev` 互斥：有本机开发进程时 `make dev-docker` 会明确提示先停止；`make dev` 启动前会停止 FSR Docker 栈。停止 Docker 栈使用 `make down`（保留数据卷）。
+- 复用现有 `infra/.env`、PostgreSQL 与 Redis 数据卷；容器内强制 `FSR_ENV=development`，登录入口仍为 <http://localhost:8080>。
+
+### 11.2 本地开发常见报错
+
+| 现象 / 提示 | 处理 |
+| --- | --- |
+| 未找到 docker / Docker Compose v2 | 安装 Docker Desktop 或 Docker Engine 24+，确认 `docker compose version` 可用 |
+| Docker 已安装但守护进程未运行 | 启动 Docker Desktop 或 `dockerd` 后重试 |
+| `infra/.env` 中的密钥仍是占位值 | 编辑该文件替换 `FSR_SECRET_KEY` 与 `POSTGRES_PASSWORD`（首次没有文件时会自动生成） |
+| Compose 栈启动失败 / 端口被占用 | 默认检查 8080/8443；修改 `infra/.env` 的 `FSR_HTTP_PORT`/`FSR_HTTPS_PORT` 或停止占用进程 |
+| 检测到本机开发进程正在运行 | 在 `make dev` 终端按 Ctrl+C；`make dev` 与 `make dev-docker` 不能同时运行 |
+| API 端口 8000 或 Web 端口 3000 被占用 | 停止占用进程，或使用 `API_PORT=8001 WEB_PORT=3001 make dev`（`FSR_API_BASE_URL` 自动指向 API_PORT） |
+| 未找到虚拟环境解释器 / `apps/web/node_modules` | 先执行 `make install`，或按提示创建 `.venv` 并执行 `npm ci --prefix apps/web` |
+| API 或 Web 进程已退出 | 查看终端上方日志；脚本会同步停止另一进程并返回非零退出码 |
+| 前端登录页网络错误 / 代理失败 | 确认本地 API 已启动且 `FSR_API_BASE_URL` 指向正确端口（默认 `http://127.0.0.1:8000`） |
 - 本地 `.env` 可选（仓库根或进程环境）；不设时使用后端默认值（SQLite、`offline-rules`、无外网、无外部渠道）。
 - 校验：`make test`（等价于 `bash scripts/verify.sh`：后端 pytest、前端 typecheck/build、worker 语法、shell 语法、Compose 配置）。
 - 注意：本机若为 Python 3.9 + LibreSSL 可能缺少 `hashlib.scrypt`；后端已提供 PBKDF2 回退（可用时仍优先 scrypt），或使用 Docker 的 Python 3.11 镜像。

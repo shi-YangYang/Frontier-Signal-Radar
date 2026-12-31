@@ -52,12 +52,18 @@ This creates seven fictional accounts: `admin`, `auditor`, `employee`, `analyst`
 | `make admin EMAIL=you@example.com` | Create the first administrator; omit `EMAIL` to use the configured default |
 | `make demo` | Seed fictional demo data |
 | `make ps` / `make logs` / `make down` | Show status / follow logs / stop while keeping volumes |
+| `make dev` | Host development mode: run API and Web without Docker |
+| `make dev-docker` | Docker development mode: hot-reload API/Web on port 8080 |
 | `make env` | Create and validate `infra/.env` without starting containers |
 | `make help` | List all commands |
 
 `make logs` follows `api worker beat` by default; use `make logs SERVICES="api web nginx"` for other services. For direct Compose control, use `docker compose --env-file infra/.env -f infra/docker-compose.yml <subcommand>`.
 
-### Local development (without Docker)
+### Local development
+
+Two mutually exclusive modes — run only one at a time.
+
+**Option A — host processes (no Docker)**
 
 Prerequisites: Python 3.9+, Node.js 20+ (CI uses 22), npm and `make`.
 
@@ -66,15 +72,24 @@ make install   # create .venv, install API dependencies and run npm ci
 make dev       # migrate SQLite and start API :8000 plus Web :3000
 ```
 
-Open <http://127.0.0.1:3000>. Local defaults use SQLite, the offline rules analyzer, no external fetching and no external notification channels. Create a local administrator with:
+Open <http://127.0.0.1:3000>. Local defaults use SQLite, the offline rules analyzer, no external fetching and no external notification channels. If an FSR Docker stack is running, `make dev` stops it first and does not start Docker.
 
-Development mode runs only the local API and Web processes. If the FSR Compose stack is running, `make dev` stops it first and does not start Docker.
+Create a local administrator or explicitly opt in to local demo data:
 
 ```bash
 .venv/bin/python scripts/create_admin.py --email admin@frontier.local
+FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py
 ```
 
-Opt in to demo data locally with `FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py`. To run individual processes manually, see the [local development section of the Deployment guide](docs/deployment.md#11-纯本地开发不使用-docker).
+To run individual processes manually, see the [local development section of the Deployment guide](docs/deployment.md#11-纯本地开发不使用-docker).
+
+**Option B — Docker dev stack (API/Web hot reload)**
+
+```bash
+make dev-docker   # build and start next dev + uvicorn --reload + PostgreSQL/Redis/Worker/Beat/Nginx
+```
+
+Open <http://localhost:8080>. Frontend and API source directories are mounted read-only for live reload; restart `worker`/`beat` after backend changes. `make down` stops the stack and keeps volumes. This mode is mutually exclusive with `make dev`: if host dev processes are still running, `make dev-docker` tells you to stop them first, and it requires a running Docker daemon.
 
 ## Capabilities
 

@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help env up ps logs admin demo down install dev test config
+.PHONY: help env up ps logs admin demo down install dev dev-docker test config
 
 help:
 	@printf '%s\n' \
@@ -13,6 +13,7 @@ help:
 		'  make env                   只创建并校验 infra/.env' \
 		'  make install               安装本地开发依赖（.venv + npm ci）' \
 		'  make dev                   本地启动 API (:8000) 与 Web (:3000)，先停止 FSR Docker 栈' \
+		'  make dev-docker            Docker 开发模式（API/Web 热更新），入口 http://localhost:8080' \
 		'  make test                  运行完整验证（pytest、typecheck、build、语法、Compose）' \
 		'  make config                用环境模板校验 Compose 配置'
 
@@ -40,6 +41,9 @@ install:
 
 dev:
 	@bash scripts/dev-up.sh
+
+dev-docker:
+	@bash scripts/stack.sh dev-up
 
 test:
 	@bash scripts/verify.sh

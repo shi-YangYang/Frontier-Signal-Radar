@@ -7,6 +7,30 @@ WORKDIR /app
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 
+# Docker 开发模式使用：不执行生产构建，源码由 Compose bind mount 挂载并由 next dev 热更新。
+FROM node:22-alpine AS dev
+
+WORKDIR /app
+ENV NODE_ENV=development \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    FSR_API_BASE_URL=http://api:8000
+
+RUN addgroup --system --gid 10001 nextjs \
+    && adduser --system --uid 10001 --ingroup nextjs nextjs
+
+COPY apps/web/ ./
+RUN rm -rf ./node_modules ./.next ./tsconfig.tsbuildinfo \
+    && mkdir -p public .next \
+    && chown -R nextjs:nextjs /app
+COPY --from=deps /app/node_modules ./node_modules
+
+USER nextjs
+EXPOSE 3000
+
+CMD ["npm", "run", "dev"]
+
 FROM node:22-alpine AS builder
 
 WORKDIR /app

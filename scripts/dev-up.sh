@@ -40,6 +40,35 @@ stop_compose_stack
 API_PORT="${API_PORT:-8000}"
 WEB_PORT="${WEB_PORT:-3000}"
 
+port_busy_loopback() {
+  local port="$1"
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP@"127.0.0.1:${port}" -sTCP:LISTEN >/dev/null 2>&1
+  else
+    return 1
+  fi
+}
+
+port_busy_any() {
+  local port="$1"
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"${port}" -sTCP:LISTEN >/dev/null 2>&1
+  else
+    return 1
+  fi
+}
+
+if port_busy_loopback "$API_PORT"; then
+  echo "错误: API 端口 ${API_PORT} 已被占用。" >&2
+  echo "      如果已有 make dev 在运行，请先停止它；或使用 API_PORT=8001 make dev 换端口重试。" >&2
+  exit 1
+fi
+if port_busy_any "$WEB_PORT"; then
+  echo "错误: Web 端口 ${WEB_PORT} 已被占用。" >&2
+  echo "      请停止占用该端口的进程，或使用 WEB_PORT=3001 make dev 换端口重试。" >&2
+  exit 1
+fi
+
 # 若仓库根有 .env，后端 pydantic-settings 会自动读取；否则使用内置默认值。
 if [[ -f "apps/api/alembic.ini" ]]; then
   echo "==> 执行数据库迁移（alembic upgrade head）"
@@ -59,7 +88,8 @@ cleanup() {
   [[ -n "$web_pid" ]] && kill "$web_pid" 2>/dev/null || true
   wait 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 echo "==> 启动 API: http://127.0.0.1:${API_PORT}"
 "$PY" -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port "$API_PORT" --reload &
@@ -71,4 +101,18 @@ FSR_API_BASE_URL="${FSR_API_BASE_URL:-http://127.0.0.1:${API_PORT}}" PORT="$WEB_
 web_pid=$!
 
 echo "按 Ctrl+C 同时停止 API 与 Web。"
-wait
+while true; do
+  if ! kill -0 "$api_pid" 2>/dev/null; then
+    api_status=0
+    wait "$api_pid" 2>/dev/null || api_status=$?
+    echo "错误: API 进程已退出（退出码 ${api_status}）。请检查上方日志；Web 已同步停止。" >&2
+    exit 1
+  fi
+  if ! kill -0 "$web_pid" 2>/dev/null; then
+    web_status=0
+    wait "$web_pid" 2>/dev/null || web_status=$?
+    echo "错误: Web 进程已退出（退出码 ${web_status}）。请检查上方日志；API 已同步停止。" >&2
+    exit 1
+  fi
+  sleep 1
+done

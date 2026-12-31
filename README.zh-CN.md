@@ -52,12 +52,18 @@ make demo
 | `make admin EMAIL=you@example.com` | 创建首个管理员；省略 `EMAIL` 时使用配置的默认邮箱 |
 | `make demo` | 写入虚构演示数据 |
 | `make ps` / `make logs` / `make down` | 查看状态 / 跟随日志 / 停止并保留数据卷 |
+| `make dev` | 本机开发模式：启动 API 与 Web，不启动 Docker |
+| `make dev-docker` | Docker 开发模式：API/Web 热更新，入口 8080 |
 | `make env` | 只创建并校验 `infra/.env`，不启动容器 |
 | `make help` | 查看全部命令 |
 
 `make logs` 默认显示 `api worker beat` 日志；查看其他服务可运行 `make logs SERVICES="api web nginx"`。需要完整 Compose 控制时使用 `docker compose --env-file infra/.env -f infra/docker-compose.yml <子命令>`。
 
-### 本地开发（不使用 Docker）
+### 本地开发
+
+提供两种互斥方式，同一时间只保留一种。
+
+**方式一：本机进程（不启动 Docker）**
 
 前置条件：Python 3.9+、Node.js 20+（CI 使用 22）、npm 与 `make`。
 
@@ -66,15 +72,24 @@ make install   # 创建 .venv、安装 API 依赖并执行 npm ci
 make dev       # 迁移 SQLite，并同时启动 API :8000 与 Web :3000
 ```
 
-打开 <http://127.0.0.1:3000>。本地默认使用 SQLite、离线规则分析、无外网抓取、无外部通知渠道；创建本地管理员可运行：
+打开 <http://127.0.0.1:3000>。默认使用 SQLite、离线规则分析、无外网抓取、无外部通知渠道；如果 FSR 的 Docker 栈正在运行，`make dev` 会先停止它，不会启动 Docker。
 
-开发模式只运行本地 API 与 Web 进程；如果 FSR 的 Compose 栈正在运行，`make dev` 会先停止它，不会启动 Docker。
+创建本地管理员，或显式启用本地演示数据：
 
 ```bash
 .venv/bin/python scripts/create_admin.py --email admin@frontier.local
+FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py
 ```
 
-本地演示数据用 `FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py` 显式开启。需要单独启动单个进程时，可参考[部署指南的本地开发章节](docs/deployment.md#11-纯本地开发不使用-docker)。
+需要单独启动单个进程时，可参考[部署指南的本地开发章节](docs/deployment.md#11-纯本地开发不使用-docker)。
+
+**方式二：Docker 开发栈（API/Web 热更新）**
+
+```bash
+make dev-docker   # 构建并启动开发栈：next dev + uvicorn --reload + PostgreSQL/Redis/Worker/Beat/Nginx
+```
+
+打开 <http://localhost:8080>。前端与 API 源码以只读方式挂载进容器并热更新；worker/beat 改代码后重启容器生效。`make down` 停止并保留数据卷。此方式与 `make dev` 互斥：如果本机开发进程仍在运行，`make dev-docker` 会提示先停止它们；同时要求 Docker 守护进程已启动。
 
 ## 能力概览
 

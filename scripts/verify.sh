@@ -64,6 +64,9 @@ fi
 if [[ "${SKIP_COMPOSE:-0}" != "1" ]] && command -v docker > /dev/null 2>&1; then
   if [[ -f "infra/docker-compose.yml" && -f "infra/.env.example" ]]; then
     step "Compose config" docker compose -f infra/docker-compose.yml --env-file infra/.env.example config -q
+    if [[ -f "infra/docker-compose.dev.yml" ]]; then
+      step "Compose dev config" docker compose -f infra/docker-compose.yml -f infra/docker-compose.dev.yml --env-file infra/.env.example config -q
+    fi
   fi
 fi
 
