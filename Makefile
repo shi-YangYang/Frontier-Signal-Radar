@@ -12,7 +12,7 @@ help:
 		'  make ps / logs / down      查看状态 / 跟随日志 / 停止（保留数据卷）' \
 		'  make env                   只创建并校验 infra/.env' \
 		'  make install               安装本地开发依赖（.venv + npm ci）' \
-		'  make dev                   本地启动 API (:8000) 与 Web (:3000)' \
+		'  make dev                   本地启动 API (:8000) 与 Web (:3000)，先停止 FSR Docker 栈' \
 		'  make test                  运行完整验证（pytest、typecheck、build、语法、Compose）' \
 		'  make config                用环境模板校验 Compose 配置'
 

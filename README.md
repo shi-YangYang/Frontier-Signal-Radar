@@ -68,6 +68,8 @@ make dev       # migrate SQLite and start API :8000 plus Web :3000
 
 Open <http://127.0.0.1:3000>. Local defaults use SQLite, the offline rules analyzer, no external fetching and no external notification channels. Create a local administrator with:
 
+Development mode runs only the local API and Web processes. If the FSR Compose stack is running, `make dev` stops it first and does not start Docker.
+
 ```bash
 .venv/bin/python scripts/create_admin.py --email admin@frontier.local
 ```

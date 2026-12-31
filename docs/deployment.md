@@ -205,6 +205,7 @@ npm --prefix apps/web run dev                                    # http://127.0.
 
 - Compose 的 API 镜像默认通过 Debian 软件源安装 `chromium`、`fonts-noto-cjk`、`fonts-liberation`（不依赖 Playwright CDN），运行时优先使用 `FSR_CHROMIUM_EXECUTABLE` 或 `/usr/bin/chromium`；若不需要 PDF，可设 `INSTALL_PDF_BROWSER=0` 构建（如 `INSTALL_PDF_BROWSER=0 docker compose ... build api`），此时 PDF 导出明确返回 503 `PDF_RENDERER_UNAVAILABLE`，Markdown/CSV/HTML 仍可用。
 - 一键启动：`make dev`（调用 `scripts/dev-up.sh`，使用 `.venv`、SQLite 默认 `./data/fsr.sqlite3`，同时启动 API 与 Web；`FSR_API_BASE_URL` 默认指向本地 API）。
+- 开发模式不启动 Docker：若 FSR 的 Compose 栈正在运行，`make dev` 会先执行 `docker compose ... down`（保留数据卷），再启动本地进程。
 - 本地 `.env` 可选（仓库根或进程环境）；不设时使用后端默认值（SQLite、`offline-rules`、无外网、无外部渠道）。
 - 校验：`make test`（等价于 `bash scripts/verify.sh`：后端 pytest、前端 typecheck/build、worker 语法、shell 语法、Compose 配置）。
 - 注意：本机若为 Python 3.9 + LibreSSL 可能缺少 `hashlib.scrypt`；后端已提供 PBKDF2 回退（可用时仍优先 scrypt），或使用 Docker 的 Python 3.11 镜像。

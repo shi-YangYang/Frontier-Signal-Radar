@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 纯本地开发启动（不使用 Docker）：API（uvicorn --reload）+ Web（next dev）。
+# 纯本地开发启动（不启动 Docker）：API（uvicorn --reload）+ Web（next dev）。
 # 默认使用 .venv、SQLite（apps/api 默认 ./data/fsr.sqlite3）与本地端口 8000/3000。
-# 需要完整栈（Postgres/Redis/Worker/Beat/Nginx）请在仓库根目录使用：
+# 若 FSR 的 Compose 栈正在运行，会先停止它，确保开发模式只保留本地进程。
+# 需要完整栈（Postgres/Redis/Worker/Beat/Nginx）时请改用：
 #   make up
 set -euo pipefail
 
@@ -18,6 +19,23 @@ if [[ ! -d "apps/web/node_modules" ]]; then
   echo "未找到 apps/web/node_modules。请先：npm ci --prefix apps/web" >&2
   exit 1
 fi
+
+stop_compose_stack() {
+  if ! command -v docker >/dev/null 2>&1; then
+    return 0
+  fi
+  if ! docker ps --filter "label=com.docker.compose.project=fsr" --format '{{.ID}}' 2>/dev/null | grep -q .; then
+    return 0
+  fi
+  echo "==> 检测到 FSR Docker 栈正在运行，先停止（开发模式只启动本地进程）"
+  local compose_args=(-f "$ROOT/infra/docker-compose.yml")
+  if [[ -f "$ROOT/infra/.env" ]]; then
+    compose_args=(--env-file "$ROOT/infra/.env" "${compose_args[@]}")
+  fi
+  docker compose "${compose_args[@]}" down --remove-orphans
+}
+
+stop_compose_stack
 
 API_PORT="${API_PORT:-8000}"
 WEB_PORT="${WEB_PORT:-3000}"

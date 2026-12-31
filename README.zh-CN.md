@@ -68,6 +68,8 @@ make dev       # 迁移 SQLite，并同时启动 API :8000 与 Web :3000
 
 打开 <http://127.0.0.1:3000>。本地默认使用 SQLite、离线规则分析、无外网抓取、无外部通知渠道；创建本地管理员可运行：
 
+开发模式只运行本地 API 与 Web 进程；如果 FSR 的 Compose 栈正在运行，`make dev` 会先停止它，不会启动 Docker。
+
 ```bash
 .venv/bin/python scripts/create_admin.py --email admin@frontier.local
 ```
