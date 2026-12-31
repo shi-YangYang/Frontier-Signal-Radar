@@ -13,6 +13,7 @@ import {
 import { usePathname } from "next/navigation";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/motion/animated-toast-stack";
+import { BrowserDefaultGuard } from "@/components/browser-default-guard";
 import { get, isAbortError, post, toApiError, type ApiError } from "@/lib/api";
 import {
   canAccessAdmin,
@@ -183,6 +184,7 @@ export function Providers({ children }: { children: ReactNode }) {
       storageKey="fsr-theme"
     >
       <SessionProvider>
+        <BrowserDefaultGuard />
         {children}
         <Toaster
           position="top-right"

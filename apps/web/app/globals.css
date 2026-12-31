@@ -5,7 +5,7 @@
 :root {
   color-scheme: light;
 
-  /* Frontier-Signal-Radar palette */
+  /* Frontier Signal Radar palette */
   --background: #f4f6f8;
   --foreground: #142338;
   --muted-foreground: #526277;
@@ -163,6 +163,8 @@
     scroll-behavior: smooth;
     text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y;
   }
 
   body {
@@ -176,6 +178,26 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    overscroll-behavior: none;
+    -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  select,
+  [contenteditable="true"],
+  [data-browser-native="true"] {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  img,
+  a {
+    -webkit-user-drag: none;
   }
 
   h1,
