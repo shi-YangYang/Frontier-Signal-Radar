@@ -37,7 +37,7 @@ import { FieldSelect } from "@/components/ui/form";
 import { PageHeader, PageStack, Toolbar } from "@/components/ui/page";
 import { get, isAbortError, toApiError, withQuery, type ApiError } from "@/lib/api";
 import { fmtDateTime, fmtNumber, fmtRelative, safeExternalUrl } from "@/lib/format";
-import { rightsLabel } from "@/lib/labels";
+import { CONTENT_CHANNEL_LABELS, contentChannelLabel, rightsLabel } from "@/lib/labels";
 import {
   listOf,
   listTotal,
@@ -97,6 +97,11 @@ const SCORE_OPTIONS = [
   { value: "60", label: "I ≥ 60" },
 ];
 
+const CHANNEL_FILTER_OPTIONS = [
+  { value: "all", label: "全部频道" },
+  ...Object.entries(CONTENT_CHANNEL_LABELS).map(([value, label]) => ({ value, label })),
+];
+
 function PostCard({ post }: { post: AnyRecord }) {
   const id = toText(post.id);
   const title = toText(post.title ?? post.headline, "未命名资讯");
@@ -115,6 +120,7 @@ function PostCard({ post }: { post: AnyRecord }) {
   const observedAt = post.observedAt ?? post.observed_at;
   const eventId = optionalText(post.eventId ?? post.event_id);
   const status = toText(post.status);
+  const channel = toText(post.channel);
 
   const titleNode = (
     <CardTitle
@@ -132,6 +138,7 @@ function PostCard({ post }: { post: AnyRecord }) {
           <span className="chip border-primary/25 text-[var(--primary)]">
             {rightsLabel(level || "unknown")}
           </span>
+          {channel ? <span className="chip" title="内容频道">{contentChannelLabel(channel)}</span> : null}
           {optionalText(post.language) ? <span className="chip">{toText(post.language)}</span> : null}
           {status && status !== "active" ? (
             <StatusBadge kind="generic" value={status} label={status === "retracted" ? "已撤稿" : status} tone={status === "retracted" ? "danger" : "neutral"} />
@@ -221,6 +228,7 @@ export default function FeedPage() {
   const [followed, setFollowed] = useState("all");
   const [viewFilter, setViewFilter] = useState("all");
   const [verification, setVerification] = useState("all");
+  const [channel, setChannel] = useState("all");
   const [range, setRange] = useState("all");
   const [minScore, setMinScore] = useState("all");
   const [ready, setReady] = useState(false);
@@ -281,6 +289,10 @@ export default function FeedPage() {
     if (queryMinScore && SCORE_OPTIONS.some((option) => option.value === queryMinScore)) {
       setMinScore(queryMinScore);
     }
+    const queryChannel = params.get("channel");
+    if (queryChannel && CHANNEL_FILTER_OPTIONS.some((option) => option.value === queryChannel)) {
+      setChannel(queryChannel);
+    }
     const queryScope = params.get("scopeId");
     if (queryScope && scopes.some((scope) => scope.id === queryScope)) setScopeId(queryScope);
     setReady(true);
@@ -289,6 +301,7 @@ export default function FeedPage() {
   const requestParams = useMemo(() => {
     const params: Record<string, string | number | boolean | undefined> = { limit: 30 };
     if (scopeId) params.scopeId = scopeId;
+    if (channel !== "all") params.channel = channel;
     if (tab === "events") {
       params.sort = sort;
       if (followed === "followed") params.followed = true;
@@ -301,7 +314,7 @@ export default function FeedPage() {
       }
     }
     return params;
-  }, [followed, minScore, range, scopeId, sort, tab, verification, viewFilter]);
+  }, [channel, followed, minScore, range, scopeId, sort, tab, verification, viewFilter]);
 
   const requestKey = useMemo(() => JSON.stringify(requestParams), [requestParams]);
 
@@ -383,6 +396,7 @@ export default function FeedPage() {
     setFollowed("all");
     setViewFilter("all");
     setVerification("all");
+    setChannel("all");
     setRange("all");
     setMinScore("all");
     setPendingNew(null);
@@ -393,6 +407,7 @@ export default function FeedPage() {
     followed !== "all" ||
     viewFilter !== "all" ||
     verification !== "all" ||
+    channel !== "all" ||
     range !== "all" ||
     minScore !== "all";
 
@@ -522,6 +537,15 @@ export default function FeedPage() {
         </Tabs>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="w-[150px]">
+            <FieldSelect
+              value={channel}
+              onValueChange={setChannel}
+              options={CHANNEL_FILTER_OPTIONS}
+              ariaLabel="内容频道"
+              className="[&_button]:h-8 [&_button]:rounded-full [&_button]:px-3 [&_button]:text-xs"
+            />
+          </div>
           <div className="w-[116px]">
             <FieldSelect
               value={sort}
@@ -593,7 +617,7 @@ export default function FeedPage() {
 
       {tab === "posts" ? (
         <p className="text-xs leading-5 text-muted-foreground">
-          原始资讯按来源发布时间展示；事件筛选与排序仅适用于事件视图。
+          原始资讯按来源发布时间展示，可按四个内容频道筛选；默认只启用人工精选来源，宽泛聚合、招聘、通稿与未筛选全量 feed 需管理员显式导入。
         </p>
       ) : null}
 

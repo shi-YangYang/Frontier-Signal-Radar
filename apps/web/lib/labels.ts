@@ -180,6 +180,17 @@ export const CHANNEL_KIND_LABELS: Record<string, string> = {
   bark: "Bark",
 };
 
+export const CONTENT_CHANNEL_LABELS: Record<string, string> = {
+  ai_dev: "人工智能与开发工具",
+  hardtech: "硬科技与前沿科学",
+  product_business: "产品与商业",
+  industry: "我的行业",
+};
+
+export function contentChannelLabel(value: unknown): string {
+  return typeof value === "string" ? CONTENT_CHANNEL_LABELS[value] ?? value : "未分类";
+}
+
 export function channelKindLabel(value: unknown): string {
   return typeof value === "string" ? CHANNEL_KIND_LABELS[value] ?? value : "未知";
 }

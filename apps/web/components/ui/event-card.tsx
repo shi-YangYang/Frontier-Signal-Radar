@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge, VerificationBadge } from "@/components/ui/feedback";
 import { useEventActions } from "@/lib/event-actions";
 import { fmtDateTime, fmtNumber, fmtRelative, fmtScore } from "@/lib/format";
+import { contentChannelLabel } from "@/lib/labels";
 import {
   eventCreatedOrPublished,
   eventOriginCount,
@@ -55,6 +56,7 @@ export function EventCard({
   const score = eventScore(event);
   const timestamp = eventCreatedOrPublished(event);
   const scopeId = typeof event.scopeId === "string" ? event.scopeId : "";
+  const channel = typeof event.channel === "string" ? event.channel : "";
 
   const handleFavorite = () => {
     if (onFavorite) onFavorite(event);
@@ -84,6 +86,9 @@ export function EventCard({
               <Flame className="size-3 text-warning" aria-hidden="true" />
               I {fmtScore(score)}
             </span>
+          ) : null}
+          {channel ? (
+            <span className="chip" title="内容频道">{contentChannelLabel(channel)}</span>
           ) : null}
           {event.hasUpdate ? (
             <span className="chip border-primary/30 text-[var(--primary)]">有更新</span>

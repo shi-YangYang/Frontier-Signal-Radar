@@ -17,6 +17,16 @@ interface SourceCatalogPanelProps {
   onImported: () => void;
 }
 
+const QUALITY_TIER_LABELS: Record<string, string> = {
+  primary: "官方一手",
+  curated: "精选合集",
+  specialist: "垂直专业",
+  aggregator: "聚合/社区",
+  broad_feed: "宽泛全量",
+  jobs: "招聘",
+  press_release: "通稿",
+};
+
 export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: SourceCatalogPanelProps) {
   const catalogQuery = useApi<unknown>(withQuery("/sources/catalog", {}));
   const root = useMemo(() => toRecord(catalogQuery.data), [catalogQuery.data]);
@@ -90,10 +100,10 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
               来源目录
             </CardTitle>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              按四类频道筛选并导入订阅源/API。导入只写入来源配置，不触发抓取；首次采集/回补默认抑制通知。
+              按四类频道筛选并导入订阅源/API。默认仅启用官方一手、精选合集与垂直专业来源；聚合搜索、宽泛全量 feed、招聘与通稿需显式启用。导入只写入来源配置，不触发抓取。
             </p>
           </div>
-          <span className="chip num">{optionalNumber(root.catalogTotal) ?? items.length} 个来源 · {optionalNumber(root.defaultTotal) ?? 0} 个默认可用</span>
+          <span className="chip num">{optionalNumber(root.catalogTotal) ?? items.length} 个来源 · {optionalNumber(root.defaultTotal) ?? 0} 个默认精选</span>
         </div>
       </CardHeader>
       <CardContent className="space-y-3 px-4 sm:px-5">
@@ -140,13 +150,15 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
               const channelKey = toText(item.channel);
               const channelLabel = toText(channels.find((entry) => toText(entry.key) === channelKey)?.label, channelKey);
               const isDefault = Boolean(item.defaultEnabled);
+              const qualityTier = toText(item.qualityTier);
               const busy = busyId === id;
               return (
                 <div key={id} className="flex flex-col gap-2 rounded-xl border border-border/80 bg-background/55 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="text-sm font-semibold text-foreground">{toText(item.name, id)}</p>
-                      <StatusBadge tone={isDefault ? "success" : "warning"} label={isDefault ? "默认" : "需授权"} showIcon={false} />
+                      <StatusBadge tone={isDefault ? "success" : "warning"} label={isDefault ? "默认精选" : "需显式启用"} showIcon={false} />
+                      {qualityTier ? <span className="chip">{QUALITY_TIER_LABELS[qualityTier] ?? qualityTier}</span> : null}
                       <span className="chip">{channelLabel}</span>
                       {optionalText(item.subcategory) ? <span className="chip">{toText(item.subcategory)}</span> : null}
                     </div>
