@@ -44,6 +44,13 @@ from . import collect, model_gateway, runtime_policy
 
 logger = logging.getLogger("fsr.channel_adapters")
 
+# httpx logs every request URL at INFO, including credential-bearing webhook
+# paths and query parameters. This module owns those URLs, so keep the client
+# request-line logger below INFO; our own failures are logged with redacted metadata.
+_httpx_logger = logging.getLogger("httpx")
+if _httpx_logger.level < logging.WARNING:
+    _httpx_logger.setLevel(logging.WARNING)
+
 STATUS_DELIVERED = "delivered"
 STATUS_RETRY_WAIT = "retry_wait"
 STATUS_UNKNOWN = "unknown"
