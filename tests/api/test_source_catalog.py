@@ -102,7 +102,17 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
     second = source_catalog.import_catalog(session, scope_id="company")
     assert second["imported"] == 0 and second["skipped"] == default_count
     web = source_catalog.import_catalog(session, scope_id="company", include_web=True)
-    assert web["imported"] == optional_count and web["skipped"] == default_count
+    web_diff_count = sum(1 for item in data["sources"] if item["provider"] == "web_diff")
+    assert web_diff_count == 9
+    assert web["imported"] == web_diff_count and web["skipped"] == default_count
+    # includeWeb must NOT pull in broad feeds, aggregators, job boards or press releases.
+    explicit_non_web = [
+        item["id"] for item in data["sources"]
+        if not item.get("defaultEnabled") and item["provider"] != "web_diff"
+    ]
+    assert len(explicit_non_web) == optional_count - web_diff_count
+    explicit = source_catalog.import_catalog(session, scope_id="company", source_ids=explicit_non_web)
+    assert explicit["imported"] == len(explicit_non_web) and explicit["skipped"] == 0
     rows = session.scalars(select(Source).where(Source.scope_id == "company")).all()
     assert len(rows) == baseline + total
     catalog_rows = [row for row in rows if row.config.get("catalogId")]
@@ -113,6 +123,39 @@ def test_source_catalog_validation_and_idempotent_import(backend, session):
         assert False, "expected ValueError for missing scope"
     except ValueError:
         pass
+
+
+def test_catalog_upgrade_pauses_legacy_low_signal_sources_but_keeps_explicit_opt_in(backend, session):
+    data = source_catalog.load_catalog()
+    by_id = {item["id"]: item for item in data["sources"]}
+    for sid, opt_in in (("google-news-ai", False), ("pr-newswire", True)):
+        item = by_id[sid]
+        session.add(Source(
+            id=f"legacy-{sid}", name=item["name"], provider=item["provider"], url=item["url"],
+            normalized_key=source_catalog.canonical_url(item["url"]), scope_id="team-product",
+            rights=item["rights"], state="active", config={
+                "catalogId": sid, "catalogVersion": 1, "channel": item["channel"],
+                "subcategory": item["subcategory"], "qualityTier": item["qualityTier"],
+                **({"qualityOptIn": True} if opt_in else {}),
+            }, cursor={}, classification="internal",
+        ))
+    session.commit()
+    result = source_catalog.import_catalog(session, scope_id="team-product")
+    assert result["pausedByQuality"] == 1
+    session.expire_all()
+    legacy_news = session.get(Source, "legacy-google-news-ai")
+    legacy_pr = session.get(Source, "legacy-pr-newswire")
+    assert legacy_news.state == "paused"
+    assert legacy_news.config["catalogVersion"] == data["version"]
+    assert legacy_news.config["qualityTier"] == "aggregator"
+    assert legacy_news.config["pausedByQualityPolicy"] == data["version"]
+    assert legacy_pr.state == "active" and legacy_pr.config.get("qualityOptIn") is True
+    # None of the other opt-in-only sources were silently imported by a default import.
+    team_catalog = [s for s in session.scalars(select(Source).where(Source.scope_id == "team-product")).all() if s.config.get("catalogId")]
+    assert {s.config["catalogId"] for s in team_catalog} == {
+        "google-news-ai", "pr-newswire",
+        *{item["id"] for item in data["sources"] if item["defaultEnabled"]},
+    }
 
 
 def test_source_catalog_api_and_import_permissions(backend, admin, employee):

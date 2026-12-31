@@ -190,6 +190,8 @@ def import_source_catalog_endpoint(
             scope_id=scope_id,
             diff={
                 "imported": result["imported"], "skipped": result["skipped"],
+                "updated": result.get("updated", 0),
+                "pausedByQuality": result.get("pausedByQuality", 0),
                 "channels": channels, "includeWeb": include_web, "requestedIds": ids or [],
             },
         )

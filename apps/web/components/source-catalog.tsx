@@ -111,6 +111,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
         {result ? (
           <InlineAlert variant="success" title="来源目录已导入">
             新增 {toNumber(result.imported)} 个，跳过 {toNumber(result.skipped)} 个已存在来源。
+            {toNumber(result.pausedByQuality) > 0 ? ` 已暂停 ${toNumber(result.pausedByQuality)} 个旧目录中的宽泛/聚合来源，需显式启用。` : ""}
             {allowlistHosts.length > 0 ? (
               <span className="mt-1 block break-all font-mono text-[11px] leading-5">
                 出站白名单参考：FSR_ALLOWED_OUTBOUND_HOSTS={allowlistHosts.join(",")}

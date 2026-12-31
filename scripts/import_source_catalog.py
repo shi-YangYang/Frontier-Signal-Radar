@@ -38,8 +38,8 @@ def main() -> int:
     if args.list:
         data = load_catalog()
         for item in data["sources"]:
-            flag = "默认" if item.get("defaultEnabled") else "需授权"
-            print(f"{item['id']:<30} {item.get('channel','-'):<16} {item.get('subcategory','-'):<14} {flag} {item['provider']:<8} {item['rights']:<12} {item['url']}")
+            flag = "默认精选" if item.get("defaultEnabled") else "需显式启用"
+            print(f"{item['id']:<30} {item.get('channel','-'):<16} {item.get('subcategory','-'):<14} {item.get('qualityTier','-'):<13} {flag} {item['provider']:<8} {item['rights']:<12} {item['url']}")
         return 0
     if not args.scope_id:
         parser.error("--scope-id is required unless --list is used")
