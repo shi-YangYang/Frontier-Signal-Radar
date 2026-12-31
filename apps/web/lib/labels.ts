@@ -191,6 +191,65 @@ export function contentChannelLabel(value: unknown): string {
   return typeof value === "string" ? CONTENT_CHANNEL_LABELS[value] ?? value : "未分类";
 }
 
+export const SOURCE_CATEGORY_LABELS: Record<string, string> = {
+  lab: "官方实验室/机构",
+  media: "专业媒体",
+  china: "中文媒体",
+  newsletter: "Newsletter/分析",
+  research: "研究/论文",
+  opensource: "开源/工具",
+  community: "社区/聚合",
+  policy: "政策/标准",
+  product: "产品/发布",
+  ai_dev: "AI/开发",
+  hardtech: "硬科技/科学",
+  product_business: "产品与商业",
+  industry: "行业/政策",
+};
+
+export function sourceCategoryLabel(value: unknown): string {
+  return typeof value === "string" ? SOURCE_CATEGORY_LABELS[value] ?? value : "未分类";
+}
+
+export const SUBCATEGORY_LABELS: Record<string, string> = {
+  lab: "实验室",
+  research: "研究/论文",
+  agents: "智能体",
+  multimodal: "多模态",
+  frameworks: "框架",
+  opensource: "开源",
+  evals: "评测",
+  engineering: "工程",
+  news: "新闻",
+  community: "社区",
+  hardware: "硬件",
+  safety: "安全/对齐",
+  analysis: "深度分析",
+  robotics: "机器人",
+  chips: "芯片/算力",
+  quantum: "量子",
+  energy: "能源",
+  aerospace: "航天",
+  biotech: "生物科技",
+  science: "科学",
+  space: "太空/航天",
+  physics: "物理",
+  materials: "材料/光子",
+  medicine: "医药/临床",
+  earth_climate: "地球与气候",
+  product: "产品",
+  pricing: "定价",
+  funding: "融资",
+  partnerships: "合作",
+  ma: "并购",
+  strategy: "战略",
+  hiring: "招聘",
+  business: "商业",
+  venture: "创投",
+  policy: "政策",
+  custom: "自定义",
+};
+
 export function channelKindLabel(value: unknown): string {
   return typeof value === "string" ? CHANNEL_KIND_LABELS[value] ?? value : "未知";
 }

@@ -8,7 +8,7 @@ import { EmptyState, ErrorState, InlineAlert, LoadingState, StatusBadge } from "
 import { FieldSelect, Input } from "@/components/ui/form";
 import { post, toApiError, withQuery } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
-import { providerLabel, rightsLabel } from "@/lib/labels";
+import { SUBCATEGORY_LABELS, providerLabel, rightsLabel, sourceCategoryLabel } from "@/lib/labels";
 import { isRecord, listOf, optionalNumber, optionalText, toRecord, toText } from "@/lib/normalize";
 
 interface SourceCatalogPanelProps {
@@ -61,7 +61,7 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
     return items.filter((item) => {
       if (channel !== "all" && toText(item.channel) !== channel) return false;
       if (!needle) return true;
-      return `${toText(item.name)} ${toText(item.id)} ${toText(item.url)} ${toText(item.notes)} ${toText(item.subcategory)}`
+      return `${toText(item.name)} ${toText(item.id)} ${toText(item.url)} ${toText(item.notes)} ${toText(item.subcategory)} ${toText(item.category)}`
         .toLowerCase()
         .includes(needle);
     });
@@ -150,6 +150,8 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
               const id = toText(item.id, `catalog-${index}`);
               const channelKey = toText(item.channel);
               const channelLabel = toText(channels.find((entry) => toText(entry.key) === channelKey)?.label, channelKey);
+              const sourceCategory = toText(item.category);
+              const subcategory = toText(item.subcategory);
               const isDefault = Boolean(item.defaultEnabled);
               const qualityTier = toText(item.qualityTier);
               const busy = busyId === id;
@@ -160,8 +162,9 @@ export function SourceCatalogPanel({ scopeOptions, defaultScope, onImported }: S
                       <p className="text-sm font-semibold text-foreground">{toText(item.name, id)}</p>
                       <StatusBadge tone={isDefault ? "success" : "warning"} label={isDefault ? "默认精选" : "需显式启用"} showIcon={false} />
                       {qualityTier ? <span className="chip">{QUALITY_TIER_LABELS[qualityTier] ?? qualityTier}</span> : null}
+                      {sourceCategory ? <span className="chip">{sourceCategoryLabel(sourceCategory)}</span> : null}
                       <span className="chip">{channelLabel}</span>
-                      {optionalText(item.subcategory) ? <span className="chip">{toText(item.subcategory)}</span> : null}
+                      {subcategory ? <span className="chip">{SUBCATEGORY_LABELS[subcategory] ?? subcategory}</span> : null}
                     </div>
                     <p className="mt-1 break-all text-[11px] text-muted-foreground">{toText(item.url)}</p>
                     <p className="mt-1 text-xs leading-5 text-muted-foreground">
