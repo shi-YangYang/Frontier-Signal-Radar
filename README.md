@@ -69,10 +69,10 @@ Prerequisites: Python 3.9+, Node.js 20+ (CI uses 22), npm and `make`.
 
 ```bash
 make install   # create .venv, install API dependencies and run npm ci
-make dev       # migrate SQLite and start API :8000 plus Web :3000
+make dev       # migrate SQLite and start API :8000, Web :3000 and the local poller
 ```
 
-Open <http://127.0.0.1:3000>. Local defaults use SQLite, the offline rules analyzer, no external fetching and no external notification channels. If an FSR Docker stack is running, `make dev` stops it first and does not start Docker.
+Open <http://127.0.0.1:3000>. Local defaults use SQLite, the offline rules analyzer and a local poller; `make dev` starts API, Web and `scripts/dev_poller.py`, which polls due sources and prints fetch results (one batch every 30 seconds, up to 3 sources; set `FSR_DEV_POLL=0` to disable). If an FSR Docker stack is running, `make dev` stops it first and does not start Docker.
 
 Create a local administrator or explicitly opt in to local demo data:
 
@@ -89,11 +89,12 @@ To run individual processes manually, see the [local development section of the 
 make dev-docker   # build and start next dev + uvicorn --reload + PostgreSQL/Redis/Worker/Beat/Nginx
 ```
 
-Open <http://localhost:8080>. Frontend and API source directories are mounted read-only for live reload; restart `worker`/`beat` after backend changes. `make down` stops the stack and keeps volumes. This mode is mutually exclusive with `make dev`: if host dev processes are still running, `make dev-docker` tells you to stop them first, and it requires a running Docker daemon.
+Open <http://localhost:8080>. Frontend and API source directories are mounted read-only for live reload; `worker` and `beat` poll sources automatically and must be restarted after their code changes. `make down` stops the stack and keeps volumes. This mode is mutually exclusive with `make dev`: if host dev processes are still running, `make dev-docker` tells you to stop them first, and it requires a running Docker daemon. Open the “消息轮询” page to see the current environment, poll history and newly received messages.
 
 ## Capabilities
 
-- **Trusted sources**: 135 sources — 63 curated defaults and 72 opt-in — organized by 11 source categories, four content channels and topic subcategories. A pre-ingest quality gate rejects placeholder/too-short/malformed titles, promotional or press-release spam, clickbait punctuation, duplicate links and source-specific include/exclude terms; aggregators, broad feeds, unfiltered arXiv feeds, job boards, press releases and browser-only sources are off by default.
+- **Trusted sources**: all 135 sources are enabled by default and polled out of the box, organized by 11 source categories, four content channels and topic subcategories. A pre-ingest quality gate still rejects placeholder/too-short/malformed titles, promotional or press-release spam, clickbait punctuation, duplicate links and source-specific include/exclude terms. Catalog hosts are allowed for source fetching by default; custom sources still require the explicit outbound allowlist.
+- **Usability and polling visibility**: the sidebar uses collapsible two-level groups; a built-in “使用指南” page walks new users through four steps; the “消息轮询” page shows the current environment (development/production), source totals, poll history and newly received messages, and supports a manual poll trigger.
 - **Events and evidence**: content fingerprints and revisions, license levels (`link_only`/`excerpt`/`licensed_full`), merge/split mappings, evidence stances, disputes and reproducible importance scoring.
 - **Research and analysis**: today workspace, event and post streams, cited research Q&A, trend radar, topic/company/competitor monitoring and scope-limited impact analysis; insufficient evidence produces an explicit refusal or an unknown value.
 - **Rules and delivery**: whitelisted predicates, a 7-day side-effect-free preview, quiet hours and quotas, in-app and external delivery ledgers, report templates/schedules, reviewed publication and watermarked HTML/PDF export.
@@ -103,7 +104,7 @@ Open <http://localhost:8080>. Frontend and API source directories are mounted re
 
 All settings are documented in [`infra/.env.example`](infra/.env.example) and read from `FSR_*` environment variables:
 
-- **Required or changed for production**: `FSR_ENV=production`, a strong random `FSR_SECRET_KEY`, a strong `POSTGRES_PASSWORD`, `FSR_DEMO_DATA=0`, `FSR_ALLOW_DEFAULT_ADMIN=0`, real CORS origins and an explicit outbound allowlist in `FSR_ALLOWED_OUTBOUND_HOSTS` (empty blocks external fetching).
+- **Required or changed for production**: `FSR_ENV=production`, a strong random `FSR_SECRET_KEY`, a strong `POSTGRES_PASSWORD`, `FSR_DEMO_DATA=0`, `FSR_ALLOW_DEFAULT_ADMIN=0` and real CORS origins. Catalog source hosts are allowed for fetching by default; custom sources must be added to `FSR_ALLOWED_OUTBOUND_HOSTS`. Set `FSR_ALLOW_CATALOG_HOSTS=false` to disable the catalog host auto-allow. With `FSR_AUTO_IMPORT_CATALOG=true` (default), all catalog sources are imported into the default organization at startup.
 - **Optional integrations**: external models, notification channels, OIDC login and LDAP sync are off by default. Credentials use `env:`/`dsh:`/`file:` references and never belong in Git. Real enterprise IdPs, LDAP tenants and notification credentials require deployment-environment validation.
 - **Secrets**: never commit `infra/.env`, real credentials or webhook URLs; runtime logs and audit records keep counts and statuses only.
 
@@ -128,7 +129,7 @@ See the [Deployment guide](docs/deployment.md) for Nginx, TLS, migrations, admin
 make test      # equivalent to bash scripts/verify.sh
 ```
 
-Current local verification: API pytest **238 passed** across 27 test modules; Web typecheck/build, worker compilation, shell syntax and Compose config all pass. The isolated Compose stack was built and started; TLS, real PDF export, isolated `pg_dump` restore, 500k-post capacity and browser regression runs are recorded locally. See [Acceptance status](docs/acceptance-status.md) for per-criterion evidence and the remaining deployment-environment checks.
+Current local verification: API pytest **240 passed** across 28 test modules; Web typecheck/build, worker compilation, shell syntax and Compose config all pass. The isolated Compose stack was built and started; TLS, real PDF export, isolated `pg_dump` restore, 500k-post capacity and browser regression runs are recorded locally. See [Acceptance status](docs/acceptance-status.md) for per-criterion evidence and the remaining deployment-environment checks.
 
 ## Project structure
 

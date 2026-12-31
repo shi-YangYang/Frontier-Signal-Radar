@@ -1,6 +1,6 @@
 # 部署指南
 
-> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（238 项，27 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、在 production 模式下以自签证书实际验证 Nginx TLS（HTTP 301、TLS 1.2/1.3、HSTS、HTTP/2、Secure Cookie、Nginx 双协议健康检查），完成 PostgreSQL 16(pgvector) 迁移/种子、Redis/Celery 真实任务投递、镜像内 Debian 系统 Chromium 真实导出 PDF、真实 `pg_dump`→全新 PostgreSQL→恢复后 API 登录/读取、50 万原文容量测试及三宽度/主题/键盘浏览器回归（证据见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：真实企业 IdP/LDAP/渠道凭据与网络、公信证书链、生产备份调度与 RPO/RTO 口径、队列故障注入及目标容量。
+> 本文描述仓库内提供的 Docker Compose 部署方式。本地已通过 `docker compose config`、后端 pytest（240 项，28 个测试模块）、前端 typecheck/build、真实 PDF 渲染与 `scripts/verify.sh`；并已在本机隔离 Compose 项目实际构建 `fsr-web`/`fsr-worker`/`fsr-api` 镜像、在 production 模式下以自签证书实际验证 Nginx TLS（HTTP 301、TLS 1.2/1.3、HSTS、HTTP/2、Secure Cookie、Nginx 双协议健康检查），完成 PostgreSQL 16(pgvector) 迁移/种子、Redis/Celery 真实任务投递、镜像内 Debian 系统 Chromium 真实导出 PDF、真实 `pg_dump`→全新 PostgreSQL→恢复后 API 登录/读取、50 万原文容量测试及三宽度/主题/键盘浏览器回归（证据见 `docs/acceptance-status.md` 第 2 节）。**仍需在目标生产环境验证**：真实企业 IdP/LDAP/渠道凭据与网络、公信证书链、生产备份调度与 RPO/RTO 口径、队列故障注入及目标容量。
 
 ## 1. 前置条件
 
@@ -55,7 +55,9 @@ docker compose --env-file infra/.env -f infra/docker-compose.yml down -v   # 删
 | `FSR_ALLOW_DEFAULT_ADMIN` | `0`；用 `scripts/create_admin.py` 创建首个管理员。即使为 `1`，缺少显式 `FSR_ADMIN_PASSWORD` 时也不会创建或提升默认管理员 |
 | `FSR_ADMIN_EMAIL` / `FSR_ADMIN_PASSWORD` | 默认管理员必须显式提供非空 `FSR_ADMIN_PASSWORD`（不会回退演示口令）；显式密码会创建默认管理员，若默认邮箱已存在则更新其密码/角色/状态（递增 policyVersion）；口令不要写入仓库；也可留空走 `create_admin.py` 交互输入 |
 | `FSR_CORS_ORIGINS` | 实际对外来源（如 `https://radar.example.com`）；同源 Nginx 部署下影响较小 |
-| `FSR_ALLOWED_OUTBOUND_HOSTS` | 仅列入获批的采集、模型网关、外部渠道与 SMTP 目标域名，逗号分隔；为空=禁止所有外部网络访问（OIDC 的 IdP 端点由管理员显式配置） |
+| `FSR_ALLOWED_OUTBOUND_HOSTS` | 额外出站白名单（模型网关、外部渠道、SMTP 与自定义来源域名，逗号分隔）；目录内来源主机由 `FSR_ALLOW_CATALOG_HOSTS` 管理（OIDC 的 IdP 端点由管理员显式配置） |
+| `FSR_ALLOW_CATALOG_HOSTS` | 默认 `true`：仅来源抓取允许目录内来源主机，外部渠道仍须显式白名单；设为 `false` 后所有外网请求都必须经过 `FSR_ALLOWED_OUTBOUND_HOSTS` |
+| `FSR_AUTO_IMPORT_CATALOG` | 默认 `true`：API 启动时为默认组织自动导入 `packages/sources/catalog.json` 的全部来源；设为 `false` 后仅管理员手动导入 |
 | `FSR_HTTP_PORT` / `FSR_HTTPS_PORT` | 按网关与防火墙调整；不要将 8000/3000/5432/6379 暴露公网 |
 | `FSR_AUTH_LOCAL_ENABLED` | 至少保留一种可用登录方式；关闭后 `/api/v1/auth/providers` 返回 `local=false`，`/api/v1/auth/login` 返回 403 `LOCAL_LOGIN_DISABLED`；关闭前必须确认 OIDC 已可用 |
 | `FSR_OIDC_*` | 默认关闭；启用需 `FSR_OIDC_ENABLED=true` 且 issuer、client_id、client_secret 齐全；配置 `FSR_OIDC_REDIRECT_URI`（默认按请求来源拼 `/api/v1/auth/oidc/callback`）、允许邮箱域名、管理员角色名与 `email_verified` 策略；**须先在真实 IdP 联调后再启用**，并保留本地管理员兜底 |

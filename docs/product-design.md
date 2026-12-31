@@ -17,7 +17,7 @@
 
 - **信息分类**：`ai_dev` 人工智能与开发工具、`hardtech` 硬科技与前沿科学、`product_business` 产品与商业、`industry` 我的行业（可编辑）。
 - **核心对象**：来源分组（Source Pack）负责组织来源；专题（Topic）组织研究问题与事件；订阅规则（Rule）决定何时通知谁；原始资讯（Post）/事件（Event）/影响分析（Impact）各自有版本与权限。三者不互相替代。
-- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 238 项 API 测试（27 个测试模块）已落地；真实模型问答/事件分析/影响生成/AC-53 评测门禁、135 个来源目录（**默认启用 63 个精选源**，72 个聚合/宽泛/招聘/通稿/需授权来源显式启用）、入库质量门槛与四频道分类、六类外部通知适配器与真实断网回执、报告模板/计划/HTML+PDF（镜像内系统 Chromium）、运维投递与指标接口、OIDC 授权码 + PKCE（本地真实 HTTP IdP）、LDAP 企业目录同步、真实 `pg_dump` 隔离恢复、TLS 生产模式、50 万原文容量与三宽度/主题/键盘回归均已实现或本地验证；企业真实 IdP/LDAP 数据与渠道凭据、AC-55 队列故障注入和生产容量需部署环境联调。
+- **当前基线**：F01–F15 基础链路、31 条前端路由（含 `/portal`）与 240 项 API 测试（28 个测试模块）已落地；真实模型问答/事件分析/影响生成/AC-53 评测门禁、135 个来源目录（**全部默认启用并进入轮询**）、入库质量门槛与四频道分类、六类外部通知适配器与真实断网回执、报告模板/计划/HTML+PDF（镜像内系统 Chromium）、运维投递与指标接口、OIDC 授权码 + PKCE（本地真实 HTTP IdP）、LDAP 企业目录同步、真实 `pg_dump` 隔离恢复、TLS 生产模式、50 万原文容量与三宽度/主题/键盘回归均已实现或本地验证；企业真实 IdP/LDAP 数据与渠道凭据、AC-55 队列故障注入和生产容量需部署环境联调。
 
 ## 1. 产品定位与体验目标
 
@@ -78,7 +78,7 @@
   - 定价差异必须匹配套餐、计量单位、区域、币种、计费周期与含税口径；无法比较时标“不可比/未知”，缺失值不补零；
   - 招聘变化只聚合公开岗位信号（不抓取候选人信息、不绕过登录/反爬）；岗位 API 需遵守服务条款与署名/链接要求；
   - 商业事件（融资/并购/合作）优先采信公司公告、监管披露或 PR Newswire 等一手稿，媒体转述作补充证据。
-- **已落地来源**：Product Hunt、Crunchbase News、TechCrunch Venture、EU-Startups、The Decoder、Semafor、PR Newswire、36氪（`web_diff` 默认关闭）、OpenAI/Anthropic 定价页（`web_diff` 默认关闭）、Remote OK/Remotive/Arbeitnow/Greenhouse Anthropic 公开招聘 API。
+- **已落地来源**：Product Hunt、Crunchbase News、TechCrunch Venture、EU-Startups、The Decoder、Semafor、PR Newswire、36氪（`web_diff` 默认启用）、OpenAI/Anthropic 定价页（`web_diff` 默认启用）、Remote OK/Remotive/Arbeitnow/Greenhouse Anthropic 公开招聘 API。
 
 ### 2.4 我的行业（`industry`，可编辑）
 
@@ -362,7 +362,7 @@
 - **状态**：源失败显示最近错误与影响范围（覆盖缺口）；无来源时空态引导添加/导入目录；权限/登录挑战/授权过期明确提示暂停并换用授权 API；页面/结构变化转人工。
 - **数据/接口**：`GET/POST /sources`、`GET/PATCH /sources/{id}`、`POST /sources/preview`、`POST /sources/{id}/backfills`、`GET/POST/PATCH /packs`、`GET /packs/{id}/impact`、`/admin/sources`；worker `poll_source`/`dispatch_polling`；目录 `packages/sources/catalog.json`、`scripts/import_source_catalog.py`、`scripts/live_crawl.py`。
 - **权限**：admin/analyst 范围权限；来源配置属于运维，不自动赋予该源内容读取权；试取/抓取遵守白名单/协议/私网/大小/超时边界，不绕过登录/验证码。
-- **当前基线**：来源 CRUD/试取/补采/分组/源健康/worker 抓取/目录导入/135 源（**63 个默认精选 + 72 个需显式启用**）/实时爬取脚本已实现；管理端来源目录面板按四类频道/子类与关键词筛选、展示来源类型（官方实验室/机构、专业媒体、中文媒体、Newsletter/分析、研究论文、开源工具、社区聚合、政策标准、产品、招聘/职位、通稿/新闻稿）、主题子类、质量层级（官方一手/精选合集/垂直专业/聚合/宽泛全量/招聘/通稿）与默认精选/需显式启用状态，批量或单条导入并给出出站白名单提示；入库质量门槛（占位/过短/乱码标题、促销/优惠券/通稿垃圾、点击诱饵标点、批次内重复链接；可按来源配置 include/exclude 关键词）在 `ingest_items` 执行并统计 `rejectedByQuality`；原文/事件暴露 `channel`、`subcategory`、`sourceTier` 并支持 `/posts`、`/feed`、`/events` 按四频道筛选；页面级差异结构化抽取待按站点条款配置。
+- **当前基线**：来源 CRUD/试取/补采/分组/源健康/worker 抓取/目录导入/135 源（**全部默认启用**）/实时爬取脚本已实现；管理端来源目录面板按四类频道/子类与关键词筛选、展示来源类型（官方实验室/机构、专业媒体、中文媒体、Newsletter/分析、研究论文、开源工具、社区聚合、政策标准、产品、招聘/职位、通稿/新闻稿）、主题子类、质量层级（官方一手/精选合集/垂直专业/聚合/宽泛全量/招聘/通稿）与默认精选/需显式启用状态，批量或单条导入并给出出站白名单提示；入库质量门槛（占位/过短/乱码标题、促销/优惠券/通稿垃圾、点击诱饵标点、批次内重复链接；可按来源配置 include/exclude 关键词）在 `ingest_items` 执行并统计 `rejectedByQuality`；原文/事件暴露 `channel`、`subcategory`、`sourceTier` 并支持 `/posts`、`/feed`、`/events` 按四频道筛选；页面级差异结构化抽取待按站点条款配置。
 
 ### 4.23 系统设置 `/admin/settings`
 
@@ -463,7 +463,7 @@
 
 ## 10. 当前差距与优先级
 
-**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成/AC-53 评测门禁、135 源目录/63 默认精选源与实时爬取、入库质量门槛与四频道分类、六类外部通知适配器与真实断网回执、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE（真实本地 HTTP IdP）与 LDAP 目录同步、Prometheus/投递运维接口、真实 `pg_dump` 隔离恢复、TLS 生产模式、镜像内系统 Chromium、500k 原文容量与三宽度/主题/键盘回归、238 项后端测试（27 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
+**已具备并可本地验证**：F01–F15 基础链路与页面、真实模型问答/事件分析/影响生成/AC-53 评测门禁、135 源目录/全部默认启用与实时轮询、入库质量门槛与四频道分类、六类外部通知适配器与真实断网回执、报告模板/计划/HTML+PDF 导出、OIDC 授权码 + PKCE（真实本地 HTTP IdP）与 LDAP 目录同步、Prometheus/投递运维接口、真实 `pg_dump` 隔离恢复、TLS 生产模式、镜像内系统 Chromium、500k 原文容量与三宽度/主题/键盘回归、240 项后端测试（28 个测试模块）、Web typecheck/build、Alembic 迁移、Compose 配置；详见 `docs/acceptance-status.md`、`docs/model-integration.md`、`docs/source-research.md`。
 
 **待环境联调/后续迭代（按优先级）**：
 1. **P0 生产部署验证**：隔离 Compose、PostgreSQL 16 + pgvector、Redis/Celery、自签 TLS、镜像内 Chromium、真实 `pg_dump` 隔离恢复、500k 容量与浏览器三宽度/主题/键盘回归已本地验证；仍需在生产环境验证公信证书链、目标硬件容量、生产备份调度/RPO/RTO 与 AC-55 队列故障注入。

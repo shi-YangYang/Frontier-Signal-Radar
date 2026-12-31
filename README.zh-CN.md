@@ -69,10 +69,10 @@ make demo
 
 ```bash
 make install   # 创建 .venv、安装 API 依赖并执行 npm ci
-make dev       # 迁移 SQLite，并同时启动 API :8000 与 Web :3000
+make dev       # 迁移 SQLite，启动 API :8000、Web :3000 与本地轮询器
 ```
 
-打开 <http://127.0.0.1:3000>。默认使用 SQLite、离线规则分析、无外网抓取、无外部通知渠道；如果 FSR 的 Docker 栈正在运行，`make dev` 会先停止它，不会启动 Docker。
+打开 <http://127.0.0.1:3000>。默认使用 SQLite、离线规则分析与本地轮询器；`make dev` 会同时启动 API、Web 和 `scripts/dev_poller.py`，按来源间隔自动轮询并打印抓取结果（每 30 秒一批，最多 3 个来源；`FSR_DEV_POLL=0` 可关闭）。如果 FSR 的 Docker 栈正在运行，`make dev` 会先停止它，不会启动 Docker。
 
 创建本地管理员，或显式启用本地演示数据：
 
@@ -89,11 +89,12 @@ FSR_DEMO_DATA=1 .venv/bin/python scripts/seed_demo.py
 make dev-docker   # 构建并启动开发栈：next dev + uvicorn --reload + PostgreSQL/Redis/Worker/Beat/Nginx
 ```
 
-打开 <http://localhost:8080>。前端与 API 源码以只读方式挂载进容器并热更新；worker/beat 改代码后重启容器生效。`make down` 停止并保留数据卷。此方式与 `make dev` 互斥：如果本机开发进程仍在运行，`make dev-docker` 会提示先停止它们；同时要求 Docker 守护进程已启动。
+打开 <http://localhost:8080>。前端与 API 源码以只读方式挂载进容器并热更新；worker/beat 自动执行来源轮询，修改它们的代码后重启容器生效。`make down` 停止并保留数据卷。此方式与 `make dev` 互斥：如果本机开发进程仍在运行，`make dev-docker` 会提示先停止它们；同时要求 Docker 守护进程已启动。可在「消息轮询」页面查看当前环境、轮询记录与最近收到的消息。
 
 ## 能力概览
 
-- **可信信息源**：135 个来源、63 个默认精选、72 个显式启用；11 类来源类型、4 个内容频道与主题子类。入库前过滤占位/过短/乱码标题、促销通稿、标题党、重复链接与来源级关键词；聚合、宽泛全量、未筛选 arXiv、招聘、通稿和页面差异源默认关闭。
+- **可信信息源**：135 个来源默认全部开启并进入轮询，按 11 类来源类型、4 个内容频道与主题子类组织；入库前仍过滤占位/过短/乱码标题、促销通稿、标题党、重复链接与来源级关键词。目录内来源主机默认允许抓取，自定义来源仍需显式出站白名单。
+- **易用性与轮询可见性**：侧边栏按分组折叠为二级菜单；内置「使用指南」帮助新用户四步上手；「消息轮询」页面明确显示当前环境（开发/生产）、启用来源、消息总数、最近轮询记录与刚收到的消息，并支持手动触发轮询。
 - **事件与证据**：原文指纹与修订、许可分级（`link_only`/`excerpt`/`licensed_full`）、跨源合并与拆分、证据立场、分歧与可复算的重要性评分。
 - **检索与研判**：今日工作台、事件/原文双流、带引用的研究问答、趋势雷达、专题/公司/竞品监控、限域影响分析；证据不足时明确拒答或显示未知。
 - **规则与交付**：字段白名单规则、7 天无副作用预演、静默时段与限额、站内提醒与外部通知账本、报告模板/计划、审阅后发布、带水印 HTML/PDF 导出。
@@ -103,7 +104,7 @@ make dev-docker   # 构建并启动开发栈：next dev + uvicorn --reload + Pos
 
 全部配置项及中文注释见 [`infra/.env.example`](infra/.env.example)，运行时通过 `FSR_*` 环境变量读取：
 
-- **生产必填/必改**：`FSR_ENV=production`、强随机 `FSR_SECRET_KEY`、强 `POSTGRES_PASSWORD`、`FSR_DEMO_DATA=0`、`FSR_ALLOW_DEFAULT_ADMIN=0`、真实 CORS 来源与明确的出站白名单 `FSR_ALLOWED_OUTBOUND_HOSTS`（为空表示禁止外部抓取）。
+- **生产必填/必改**：`FSR_ENV=production`、强随机 `FSR_SECRET_KEY`、强 `POSTGRES_PASSWORD`、`FSR_DEMO_DATA=0`、`FSR_ALLOW_DEFAULT_ADMIN=0`、真实 CORS 来源。目录内来源主机默认允许采集，自定义来源需写入 `FSR_ALLOWED_OUTBOUND_HOSTS`；设置 `FSR_ALLOW_CATALOG_HOSTS=false` 可关闭目录主机自动放行。`FSR_AUTO_IMPORT_CATALOG=true`（默认）会在启动时把全部目录来源导入默认组织。
 - **按需启用**：外部模型、通知渠道、OIDC 登录与 LDAP 目录同步默认关闭；凭据通过 `env:`/`dsh:`/`file:` 引用，不写入仓库。真实企业 IdP、LDAP 租户与通知凭据需要按部署环境联调。
 - **密钥安全**：不要提交 `infra/.env`、真实凭据或 Webhook 地址；运行日志与审计只记录计数和状态。
 
@@ -128,7 +129,7 @@ Nginx、TLS、数据库迁移、管理员初始化、备份恢复与升级见[�
 make test      # 等价于 bash scripts/verify.sh
 ```
 
-当前本地验证：API pytest **238 项通过**（27 个测试模块）、Web typecheck/build、Workers 编译、Shell 语法与 Compose 配置全部通过；隔离 Compose 栈实际构建启动、TLS、真实 PDF 导出、`pg_dump` 隔离恢复、50 万原文容量与浏览器回归均有本地记录。逐项证据与仍需部署环境联调的项目见[验收状态](docs/acceptance-status.md)。
+当前本地验证：API pytest **240 项通过**（28 个测试模块）、Web typecheck/build、Workers 编译、Shell 语法与 Compose 配置全部通过；隔离 Compose 栈实际构建启动、TLS、真实 PDF 导出、`pg_dump` 隔离恢复、50 万原文容量与浏览器回归均有本地记录。逐项证据与仍需部署环境联调的项目见[验收状态](docs/acceptance-status.md)。
 
 ## 项目结构
 
